@@ -67,13 +67,20 @@ def evaluate_sft_bpb(
     return {"val_bpb": bpb, "ratios": [r / num_batches for r in (ratios_sum or [])]}
 
 
-def sample_chat_preview(model: HNetForCausalLM, tok: ByteTokenizer) -> None:
+def sample_chat_preview(model: HNetForCausalLM, tok: ByteTokenizer, coder: bool = False) -> None:
     model.eval()
-    prompts = [
-        "Hi! How are you?",
-        "Explain what gravity is in two simple sentences.",
-        "Can you give me three quick tips for staying focused while studying?",
-    ]
+    if coder:
+        prompts = [
+            "Write a single-file HTML page with CSS for a clean dark-mode portfolio header.",
+            "Write a Python function to flatten a nested list without using external libraries.",
+            "Write a JavaScript function that debounces button clicks.",
+        ]
+    else:
+        prompts = [
+            "Hi! How are you?",
+            "Explain what gravity is in two simple sentences.",
+            "Can you give me three quick tips for staying focused while studying?",
+        ]
     print("  >>> [CHAT SAMPLES]")
     for p in prompts:
         reply = "".join(
@@ -81,12 +88,12 @@ def sample_chat_preview(model: HNetForCausalLM, tok: ByteTokenizer) -> None:
                 model,
                 [{"role": "user", "content": p}],
                 tok,
-                max_new_bytes=220,
-                temperature=0.65,
+                max_new_bytes=320 if coder else 220,
+                temperature=0.5 if coder else 0.65,
                 top_p=0.9,
             )
         ).strip().replace("\n", " ")
-        print(f"      U: {p}\n      A: {reply[:240]}")
+        print(f"      U: {p}\n      A: {reply[:320]}")
     model.train()
 
 
@@ -98,6 +105,7 @@ def main() -> None:
     parser.add_argument("--budget-minutes", type=float, default=18.0)
     parser.add_argument("--max-steps", type=int, default=0)
     parser.add_argument("--target-bytes-per-micro", type=int, default=16384)
+    parser.add_argument("--max-seq-len", type=int, default=2048, help="Max bytes per conversation (use 4096 for coder SFT)")
     parser.add_argument("--grad-accum", type=int, default=4)
     parser.add_argument("--muon-lr", type=float, default=2.5e-3)
     parser.add_argument("--adam-lr", type=float, default=2.5e-4)
@@ -105,6 +113,8 @@ def main() -> None:
     parser.add_argument("--grad-clip", type=float, default=1.0)
     parser.add_argument("--ns-steps", type=int, default=4)
     parser.add_argument("--fp32-master", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--fused-clip", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--coder-prompts", action="store_true", help="Use HTML/Python/JS coding prompts for live SFT previews")
     parser.add_argument("--ratio-loss-weight", type=float, default=0.02)
     parser.add_argument("--compile-blocks", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--eval-interval-sec", type=float, default=120.0)
@@ -146,8 +156,8 @@ def main() -> None:
         fp32_master=args.fp32_master,
     )
 
-    train_ds = PackedChatSFTDataset(args.data_dir, split="train", max_seq_len=2048, seed=args.seed)
-    val_ds = PackedChatSFTDataset(args.data_dir, split="val", max_seq_len=2048, seed=args.seed + 1)
+    train_ds = PackedChatSFTDataset(args.data_dir, split="train", max_seq_len=args.max_seq_len, seed=args.seed)
+    val_ds = PackedChatSFTDataset(args.data_dir, split="val", max_seq_len=args.max_seq_len, seed=args.seed + 1)
     print(f"[sft] Data: {train_ds.num_conversations:,} train convs, {val_ds.num_conversations:,} val convs")
 
     tok = ByteTokenizer()
@@ -222,8 +232,12 @@ def main() -> None:
             step_bytes += x.numel()
             step_sup += sup
 
-        gn = float(torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip).item())
-        optimizer.step()
+        if args.fused_clip and hasattr(optimizer, "step"):
+            optimizer.step(max_grad_norm=args.grad_clip)
+            gn = float(args.grad_clip)
+        else:
+            gn = float(torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip).item())
+            optimizer.step()
 
         step += 1
         total_bytes += step_bytes
@@ -260,7 +274,7 @@ def main() -> None:
             ev = evaluate_sft_bpb(model, val_ds, args.target_bytes_per_micro, num_batches=20, device=device)
             val_bpb = ev["val_bpb"]
             print(f"  >>> [SFT VAL step {step}] chat_val_bpb={val_bpb:.4f} | ratios={[round(r, 2) for r in ev['ratios']]}", flush=True)
-            sample_chat_preview(model, tok)
+            sample_chat_preview(model, tok, coder=args.coder_prompts)
             save_ckpt(args.out_dir / "latest.pt", model, cfg, step, total_bytes, val_bpb)
             if val_bpb < best_val_bpb:
                 best_val_bpb = val_bpb
@@ -286,7 +300,7 @@ def main() -> None:
         f"\n[sft] COMPLETE in {total_elapsed/60:.2f} min | steps={step} | "
         f"final_chat_val_bpb={val_bpb:.4f} | best_chat_val_bpb={best_val_bpb:.4f}"
     )
-    sample_chat_preview(model, tok)
+    sample_chat_preview(model, tok, coder=args.coder_prompts)
 
 
 if __name__ == "__main__":

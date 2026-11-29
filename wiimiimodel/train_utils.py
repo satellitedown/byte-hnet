@@ -93,14 +93,15 @@ def stream_chat_reply(
     temperature: float = 0.6,
     top_p: float = 0.9,
     no_repeat_ngram_bytes: int = 24,
+    max_prompt_bytes: int = 3584,
 ):
     """Stream assistant response byte-by-byte using H-Net's exact stateful step() inference."""
     device = next(model.parameters()).device
     dtype = next(model.parameters()).dtype
 
     prompt_ids, _ = tokenizer.encode_chat(messages, add_generation_prompt=True, add_bos=True)
-    if len(prompt_ids) > 1536:
-        prompt_ids = prompt_ids[-1536:]
+    if len(prompt_ids) > max_prompt_bytes:
+        prompt_ids = prompt_ids[-max_prompt_bytes:]
         prompt_ids[0] = tokenizer.bos_idx
 
     input_ids = torch.from_numpy(prompt_ids.astype("int64")).to(device).unsqueeze(0)
@@ -118,6 +119,10 @@ def stream_chat_reply(
         step_logits[tokenizer.bos_idx] = -float("inf")
         step_logits[tokenizer.im_start_idx] = -float("inf")
         step_logits[tokenizer.pad_idx] = -float("inf")
+        step_logits[tokenizer.fim_prefix_idx] = -float("inf")
+        step_logits[tokenizer.fim_suffix_idx] = -float("inf")
+        step_logits[tokenizer.fim_middle_idx] = -float("inf")
+        step_logits[tokenizer.file_sep_idx] = -float("inf")
 
         # Byte-level exact n-gram loop guard (avoids distorting single-byte letter frequencies)
         if no_repeat_ngram_bytes > 1 and len(generated) >= no_repeat_ngram_bytes - 1:
@@ -145,6 +150,85 @@ def stream_chat_reply(
             break
 
         generated.append(next_id)
+        byte_buf.append(next_id)
+        text_chunk, byte_buf = tokenizer.decode_streaming(byte_buf)
+        if text_chunk:
+            yield text_chunk
+
+        next_tensor = torch.tensor([[next_id]], dtype=torch.long, device=device)
+        out = model.step(next_tensor, cache)
+        logits = out.logits[0, -1, :].float()
+
+    if byte_buf:
+        yield tokenizer.decode(byte_buf, skip_special=True)
+
+
+@torch.inference_mode()
+def stream_fim_completion(
+    model: HNetForCausalLM,
+    prefix: str,
+    suffix: str,
+    tokenizer: ByteTokenizer,
+    mode: str = "psm",
+    max_new_bytes: int = 256,
+    temperature: float = 0.2,
+    top_p: float = 0.95,
+    max_prompt_bytes: int = 3584,
+):
+    """Stream byte-level Fill-in-the-Middle completion between `prefix` and `suffix`."""
+    device = next(model.parameters()).device
+    dtype = next(model.parameters()).dtype
+
+    # Keep total FIM prompt within max_prompt_bytes by trimming outer context if needed
+    pre_b = prefix.encode("utf-8", errors="ignore")
+    suf_b = suffix.encode("utf-8", errors="ignore")
+    budget = max_prompt_bytes - 4
+    if len(pre_b) + len(suf_b) > budget:
+        suf_keep = min(len(suf_b), budget // 3)
+        pre_keep = budget - suf_keep
+        pre_b = pre_b[-pre_keep:]
+        suf_b = suf_b[:suf_keep]
+
+    prompt_ids = tokenizer.encode_fim(pre_b, suf_b, middle=b"", mode=mode, add_bos=True, add_eos=False)
+    input_ids = torch.from_numpy(prompt_ids.astype("int64")).to(device).unsqueeze(0)
+    cache = model.allocate_inference_cache(1, input_ids.shape[1] + max_new_bytes + 8, dtype=dtype)
+    mask = torch.ones_like(input_ids, dtype=torch.bool)
+
+    out = model(input_ids, mask=mask, inference_params=cache)
+    logits = out.logits[0, -1, :].float()
+
+    byte_buf: list[int] = []
+    for _ in range(max_new_bytes):
+        step_logits = logits.clone()
+        for sb in (
+            tokenizer.bos_idx,
+            tokenizer.im_start_idx,
+            tokenizer.im_end_idx,
+            tokenizer.pad_idx,
+            tokenizer.fim_prefix_idx,
+            tokenizer.fim_suffix_idx,
+            tokenizer.fim_middle_idx,
+            tokenizer.file_sep_idx,
+        ):
+            step_logits[sb] = -float("inf")
+
+        if temperature <= 0.0:
+            next_id = int(torch.argmax(step_logits).item())
+        else:
+            step_logits = step_logits / temperature
+            if top_p < 1.0:
+                sorted_logits, sorted_idx = torch.sort(step_logits, descending=True)
+                cum_probs = torch.cumsum(torch.softmax(sorted_logits, dim=-1), dim=-1)
+                remove = cum_probs > top_p
+                remove[1:] = remove[:-1].clone()
+                remove[0] = False
+                step_logits[sorted_idx[remove]] = -float("inf")
+            probs = torch.softmax(step_logits, dim=-1)
+            next_id = int(torch.multinomial(probs, 1).item())
+
+        if next_id == tokenizer.eos_idx:
+            break
+
         byte_buf.append(next_id)
         text_chunk, byte_buf = tokenizer.decode_streaming(byte_buf)
         if text_chunk:

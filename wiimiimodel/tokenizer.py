@@ -1,8 +1,9 @@
-"""Pure UTF-8 byte tokenizer with collision-free control bytes for chat & documents.
+"""Pure UTF-8 byte tokenizer with collision-free control bytes for chat, code FIM, & documents.
 
 Valid UTF-8 never contains bytes 0xF5-0xFF (245-255) or 0xC0-0xC1 (192-193).
-We follow goombalab/hnet conventions (BOS=254, EOS=255) and use bytes 250-253
-for clean, unambiguous multi-turn chat delimiters while keeping vocab_size=256.
+We follow goombalab/hnet conventions (BOS=254, EOS=255), use bytes 250-251 for
+multi-turn chat delimiters, and bytes 247-249 + 252 for native byte-level
+Fill-in-the-Middle (FIM) and file-path headers while keeping vocab_size=256.
 """
 
 from __future__ import annotations
@@ -14,22 +15,85 @@ class ByteTokenizer:
     VOCAB_SIZE = 256
 
     # Collision-free special control bytes (strictly invalid in valid UTF-8)
-    IM_START = 250  # Start of a chat turn: <IM_START>role\ncontent<IM_END>\n
-    IM_END = 251    # End of a chat turn
+    FIM_PREFIX = 247  # Start of Fill-in-the-Middle prefix span
+    FIM_SUFFIX = 248  # Start of Fill-in-the-Middle suffix span
+    FIM_MIDDLE = 249  # Start of Fill-in-the-Middle target completion (ends at EOS)
+    IM_START = 250    # Start of a chat turn: <IM_START>role\ncontent<IM_END>\n
+    IM_END = 251      # End of a chat turn
+    FILE_SEP = 252    # Optional file header marker: <FILE_SEP>path/to/file.ext\n
     PAD_IDX = 253
-    BOS_IDX = 254   # Document / conversation start (matches goombalab/hnet)
-    EOS_IDX = 255   # Document / conversation end (matches goombalab/hnet)
+    BOS_IDX = 254     # Document / conversation start (matches goombalab/hnet)
+    EOS_IDX = 255     # Document / conversation end (matches goombalab/hnet)
 
-    SPECIAL_BYTES = frozenset({IM_START, IM_END, PAD_IDX, BOS_IDX, EOS_IDX})
+    SPECIAL_BYTES = frozenset({
+        FIM_PREFIX,
+        FIM_SUFFIX,
+        FIM_MIDDLE,
+        IM_START,
+        IM_END,
+        FILE_SEP,
+        PAD_IDX,
+        BOS_IDX,
+        EOS_IDX,
+    })
 
     def __init__(self) -> None:
         self.vocab_size = self.VOCAB_SIZE
+        self.fim_prefix_idx = self.FIM_PREFIX
+        self.fim_suffix_idx = self.FIM_SUFFIX
+        self.fim_middle_idx = self.FIM_MIDDLE
+        self.file_sep_idx = self.FILE_SEP
         self.bos_idx = self.BOS_IDX
         self.eos_idx = self.EOS_IDX
         self.im_start_idx = self.IM_START
         self.im_end_idx = self.IM_END
         self.pad_idx = self.PAD_IDX
         self.dtype = np.uint8
+
+    def encode_fim(
+        self,
+        prefix: str | bytes,
+        suffix: str | bytes,
+        middle: str | bytes = "",
+        mode: str = "psm",
+        add_bos: bool = True,
+        add_eos: bool = False,
+    ) -> np.ndarray:
+        """Encode a Fill-in-the-Middle code sample directly into UTF-8 bytes.
+
+        Modes:
+          - 'psm': <BOS><FIM_PREFIX>prefix<FIM_SUFFIX>suffix<FIM_MIDDLE>middle[<EOS>]
+          - 'spm': <BOS><FIM_SUFFIX>suffix<FIM_PREFIX>prefix<FIM_MIDDLE>middle[<EOS>]
+        In both modes, generation begins immediately after <FIM_MIDDLE> and stops at <EOS>.
+        """
+        pre_b = prefix.encode("utf-8", errors="ignore") if isinstance(prefix, str) else prefix
+        suf_b = suffix.encode("utf-8", errors="ignore") if isinstance(suffix, str) else suffix
+        mid_b = middle.encode("utf-8", errors="ignore") if isinstance(middle, str) else middle
+
+        parts: list[bytes] = []
+        if add_bos:
+            parts.append(bytes([self.bos_idx]))
+        if mode == "spm":
+            parts.extend([
+                bytes([self.fim_suffix_idx]),
+                suf_b,
+                bytes([self.fim_prefix_idx]),
+                pre_b,
+                bytes([self.fim_middle_idx]),
+                mid_b,
+            ])
+        else:
+            parts.extend([
+                bytes([self.fim_prefix_idx]),
+                pre_b,
+                bytes([self.fim_suffix_idx]),
+                suf_b,
+                bytes([self.fim_middle_idx]),
+                mid_b,
+            ])
+        if add_eos:
+            parts.append(bytes([self.eos_idx]))
+        return np.frombuffer(b"".join(parts), dtype=np.uint8).copy()
 
     def encode_text(
         self,

@@ -682,3 +682,47 @@ def test_v4_wave4_arch_features_exact_step_and_packed_parity():
     opt.step(max_grad_norm=1.0)
     for n, p in m.named_parameters():
         assert torch.isfinite(p).all(), f"Non-finite param {n}"
+
+
+def test_byte_fim_tokenizer_and_streaming():
+    """Verify collision-free byte-level FIM encoding (PSM & SPM) and stream_fim_completion."""
+    from wiimiimodel.tokenizer import ByteTokenizer
+    from wiimiimodel.train_utils import stream_fim_completion
+
+    tok = ByteTokenizer()
+    pre = "def add(a, b):\n    "
+    mid = "return a + b"
+    suf = "\nprint(add(1, 2))\n"
+
+    psm = tok.encode_fim(pre, suf, mid, mode="psm", add_bos=True, add_eos=True)
+    assert int(psm[0]) == tok.bos_idx
+    assert int(psm[1]) == tok.fim_prefix_idx
+    assert tok.fim_suffix_idx in psm
+    assert tok.fim_middle_idx in psm
+    assert int(psm[-1]) == tok.eos_idx
+    assert tok.decode(psm, skip_special=True) == pre + suf + mid
+
+    spm = tok.encode_fim(pre, suf, mid, mode="spm", add_bos=True, add_eos=True)
+    assert int(spm[1]) == tok.fim_suffix_idx
+    assert tok.decode(spm, skip_special=True) == suf + pre + mid
+
+    # Smoke-test stateful FIM streaming on tiny 2-stage H-Net
+    cfg = _small_2stage_cfg()
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    dt = torch.bfloat16 if dev == "cuda" else torch.float32
+    model = HNetForCausalLM(cfg, device=dev, dtype=dt).eval()
+    out = "".join(stream_fim_completion(model, pre, suf, tok, max_new_bytes=16, temperature=0.0))
+    assert isinstance(out, str)
+
+
+def test_c4_565m_coder_config_valid():
+    """Verify configs/hnet_2stage_565m_coder.json parses cleanly and hits ~565M params."""
+    from pathlib import Path
+
+    cfg = HNetConfig.from_json(Path("configs/hnet_2stage_565m_coder.json"))
+    with torch.device("meta"):
+        model = HNetForCausalLM(cfg, device="meta", dtype=torch.bfloat16)
+    counts = model.count_parameters()
+    assert 550_000_000 < counts["total"] < 580_000_000, f"Unexpected 565M param count: {counts}"
+    assert cfg.d_model == [384, 768, 1280]
+    assert cfg.target_ratios == [4.0, 2.0]

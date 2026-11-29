@@ -115,3 +115,23 @@ PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True uv run python scripts/train_pre
   --budget-minutes 1080 --batch-size 48 --seq-len 2048 --grad-accum 2 \
   --muon-lr 0.006 --adam-lr 8.0e-4 --ns-steps 4 --fp32-master
 ```
+
+### 6. C4 565M Byte-Level Coding Model (24h Colab H100, Native Byte-Level FIM)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/satellitedown/byte-hnet/blob/main/notebooks/colab_c4_565m_coder.ipynb)
+
+`configs/hnet_2stage_565m_coder.json` (`564.7M` params, `["m4", ["T1m4", ["T24"], "m4T1"], "m4"]`, `d=[384, 768, 1280]`, `[4.0, 2.0]`, `seq_len=4096` bytes → `512` global Transformer chunks) trains to **`~1.15×` Chinchilla (`~55 GB` / `~13B` code tok-eq)** in a single **24-hour Colab H100 80 GB session (`~432 CUs`)** using 100% open, ungated coding datasets + native byte-level Fill-in-the-Middle (`<FIM_PREFIX>/<FIM_SUFFIX>/<FIM_MIDDLE>`):
+```bash
+# 1. Build 55 GB curated code + FIM pretrain shards + 150K coding/web SFT (run on CPU High-RAM to save CUs!)
+uv run python scripts/prepare_coder_data.py --train-mb 56000 --sft-convs 150000 --max-sft-bytes 4096
+
+# 2. Pretrain 565M coder (23.5h H100 80 GB, atomic Drive checkpoints every 30 min)
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True uv run python scripts/train_pretrain.py \
+  --config configs/hnet_2stage_565m_coder.json --data-dir data/pretrain_coder \
+  --out-dir runs/pretrain_565m --budget-minutes 1410 --batch-size 16 --seq-len 4096 --grad-accum 4 \
+  --muon-lr 0.0055 --adam-lr 7.0e-4 --ns-steps 4 --fp32-master --ckpt-interval-sec 1800 --probe-mode code
+
+# 3. 30-min Coding + HTML/Web SFT (4096-byte context) & interactive chat / FIM autocomplete
+uv run python scripts/train_sft.py --pretrain-ckpt runs/pretrain_565m/best.pt --data-dir data/sft_coder \
+  --out-dir runs/sft_565m --budget-minutes 30 --max-seq-len 4096 --target-bytes-per-micro 32768 --coder-prompts
+uv run python scripts/chat.py --checkpoint runs/sft_565m/best.pt --show-chunks
+```

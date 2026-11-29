@@ -18,7 +18,7 @@ import torch
 
 from wiimiimodel.model import HNetForCausalLM
 from wiimiimodel.tokenizer import ByteTokenizer
-from wiimiimodel.train_utils import load_ckpt, stream_chat_reply
+from wiimiimodel.train_utils import load_ckpt, stream_chat_reply, stream_fim_completion
 from wiimiimodel.visualize import format_chunks_ansi, inspect_chunks
 
 
@@ -42,6 +42,8 @@ def main() -> None:
     parser.add_argument("--max-bytes", type=int, default=512)
     parser.add_argument("--show-chunks", action="store_true")
     parser.add_argument("--prompt", type=str, default=None, help="Run a single non-interactive prompt")
+    parser.add_argument("--fim-prefix", type=str, default=None, help="Run a single Fill-in-the-Middle completion (prefix)")
+    parser.add_argument("--fim-suffix", type=str, default="", help="Fill-in-the-Middle suffix (used with --fim-prefix)")
     args = parser.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -50,10 +52,26 @@ def main() -> None:
     model.eval()
     tok = ByteTokenizer()
     counts = model.count_parameters()
+    val_bpb = ckpt.get("val_bpb", None)
+    val_str = f"{val_bpb:.4f}" if isinstance(val_bpb, (int, float)) else "n/a"
     print(
         f"Loaded {counts['total']/1e6:.2f}M-param {model.config.num_stages}-stage byte-level H-Net "
-        f"(val_bpb={ckpt.get('val_bpb', 'n/a'):.4f})."
+        f"(val_bpb={val_str})."
     )
+
+    if args.fim_prefix is not None:
+        for piece in stream_fim_completion(
+            model,
+            args.fim_prefix,
+            args.fim_suffix,
+            tok,
+            max_new_bytes=args.max_bytes,
+            temperature=args.temperature,
+            top_p=args.top_p,
+        ):
+            print(piece, end="", flush=True)
+        print()
+        return
 
     if args.prompt is not None:
         msgs = [{"role": "user", "content": args.prompt}]
@@ -68,7 +86,7 @@ def main() -> None:
             print_chunk_viz(model, args.prompt, tok)
         return
 
-    print("Commands: /chunks [text] | /temp <val> | /top_p <val> | /reset | /quit\n")
+    print("Commands: /fim <prefix>|||<suffix> | /chunks [text] | /temp <val> | /top_p <val> | /reset | /quit\n")
     messages: list[dict[str, str]] = []
     temp = args.temperature
     top_p = args.top_p
@@ -102,6 +120,16 @@ def main() -> None:
             continue
         if user_text.startswith("/chunks "):
             print_chunk_viz(model, user_text[len("/chunks ") :], tok)
+            continue
+        if user_text.startswith("/fim "):
+            body = user_text[len("/fim ") :]
+            pre, suf = body.split("|||", 1) if "|||" in body else (body, "")
+            print("\033[1;33mFIM:\033[0m ", end="", flush=True)
+            for piece in stream_fim_completion(
+                model, pre, suf, tok, max_new_bytes=args.max_bytes, temperature=min(temp, 0.4), top_p=top_p
+            ):
+                print(piece, end="", flush=True)
+            print()
             continue
 
         messages.append({"role": "user", "content": user_text})

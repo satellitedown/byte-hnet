@@ -137,6 +137,13 @@ def main() -> None:
     parser.add_argument("--stochastic-rounding", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--compile-blocks", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--eval-interval-sec", type=float, default=180.0)
+    parser.add_argument(
+        "--ckpt-interval-sec",
+        type=float,
+        default=0.0,
+        help="Minimum seconds between saving heavy resumable latest.pt (0 = save on every eval; e.g. 1800 for Colab Drive)",
+    )
+    parser.add_argument("--probe-mode", type=str, default="text", choices=["text", "code"])
     parser.add_argument("--log-interval", type=int, default=25)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -242,7 +249,13 @@ def main() -> None:
     budget_sec = args.budget_minutes * 60.0
     metrics_path = args.out_dir / "metrics.jsonl"
     tok = ByteTokenizer()
-    probe_text = "The quick brown fox jumps over the lazy dog. Hierarchical networks learn dynamic chunking directly from raw UTF-8 bytes!"
+    if args.probe_mode == "code":
+        probe_text = (
+            '<!DOCTYPE html><html><body><div class="card"><h1>Hello</h1></div>'
+            '<script>const sum = (arr) => arr.reduce((a, b) => a + b, 0);</script></body></html>'
+        )
+    else:
+        probe_text = "The quick brown fox jumps over the lazy dog. Hierarchical networks learn dynamic chunking directly from raw UTF-8 bytes!"
 
     ce_fn = (
         torch.compile(lambda lg, tgt: F.cross_entropy(lg.float(), tgt, ignore_index=-100), dynamic=True)
@@ -275,6 +288,7 @@ def main() -> None:
     prefetcher = AsyncBatchPrefetcher(train_ds, args.batch_size, device=device, prefetch=3) if args.async_data else None
     t_start = time.perf_counter()
     last_eval_t = t_start
+    last_ckpt_t = t_start
     last_log_t = t_start
     last_log_bytes = total_bytes
     mxfp8_switched_bf16 = False
@@ -411,16 +425,18 @@ def main() -> None:
                 if val_bpb < best_val_bpb:
                     best_val_bpb = val_bpb
                     save_ckpt(args.out_dir / "best.pt", model, cfg, step, total_bytes, val_bpb)
-                save_ckpt(
-                    args.out_dir / "latest.pt",
-                    model,
-                    cfg,
-                    step,
-                    total_bytes,
-                    val_bpb,
-                    optimizer=optimizer,
-                    extra=_collect_resume_extra(cur_elapsed, best_val_bpb, train_ds),
-                )
+                if args.ckpt_interval_sec <= 0.0 or (now - last_ckpt_t) >= args.ckpt_interval_sec:
+                    last_ckpt_t = now
+                    save_ckpt(
+                        args.out_dir / "latest.pt",
+                        model,
+                        cfg,
+                        step,
+                        total_bytes,
+                        val_bpb,
+                        optimizer=optimizer,
+                        extra=_collect_resume_extra(cur_elapsed, best_val_bpb, train_ds),
+                    )
                 with metrics_path.open("a") as f:
                     f.write(
                         json.dumps(
