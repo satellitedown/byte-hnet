@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>WiiMiiModel — From-Scratch Byte-Level 2-Stage H-Net Experiment Log</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --card: #111827;
+    --border: #1f2937;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --accent: #38bdf8;
+    --good: #22c55e;
+    --warn: #f59e0b;
+    --bad: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 20px 64px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    line-height: 1.6;
+  }
+  .container { max-width: 1080px; margin: 0 auto; }
+  header {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 20px;
+    margin-bottom: 28px;
+  }
+  h1 { margin: 0 0 8px; font-size: 2rem; color: #f8fafc; }
+  h2 { margin: 36px 0 14px; font-size: 1.35rem; color: #f8fafc; border-left: 4px solid var(--accent); padding-left: 12px; }
+  h3 { margin: 20px 0 10px; font-size: 1.05rem; color: #cbd5e1; }
+  p, li { color: #d1d5db; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .subtitle { color: var(--muted); font-size: 0.98rem; margin: 0; }
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 14px;
+    margin: 20px 0;
+  }
+  .stat {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+  }
+  .stat .label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat .val { font-size: 1.55rem; font-weight: 700; color: #f8fafc; margin: 4px 0; }
+  .stat .sub { font-size: 0.82rem; color: var(--muted); }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin: 16px 0;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+    margin: 10px 0;
+  }
+  th, td {
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+  th { color: #94a3b8; font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+  tr.win td { background: rgba(34, 197, 94, 0.08); font-weight: 600; color: #f0fdf4; }
+  tr.fail td { color: #fca5a5; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  code, pre {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.86rem;
+  }
+  code {
+    background: #1e293b;
+    padding: 2px 6px;
+    border-radius: 5px;
+    color: #e2e8f0;
+  }
+  pre {
+    background: #0f172a;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    color: #e2e8f0;
+  }
+  .chart-svg { width: 100%; height: auto; display: block; margin: 12px 0; }
+  .chunk-strip {
+    background: #0f172a;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.9rem;
+    line-height: 2.1;
+    word-break: break-word;
+  }
+  .chunk {
+    display: inline-block;
+    padding: 1px 6px;
+    margin: 2px;
+    border-radius: 4px;
+    border: 1px solid rgba(255,255,255,0.14);
+    color: #f8fafc;
+  }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .b-good { background: rgba(34,197,94,0.18); color: #86efac; }
+  .b-warn { background: rgba(245,158,11,0.18); color: #fcd34d; }
+  .b-bad { background: rgba(239,68,68,0.18); color: #fca5a5; }
+  .b-info { background: rgba(56,189,248,0.18); color: #7dd3fc; }
+  .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+  .chat-turn { margin: 8px 0; padding: 10px 14px; border-radius: 8px; background: #0f172a; border: 1px solid var(--border); }
+  .chat-u { color: #38bdf8; font-weight: 600; }
+  .chat-a { color: #4ade80; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>WiiMiiModel — Byte-Level 2-Stage H-Net Experiment Report</h1>
+    <p class="subtitle">
+      From-scratch implementation, Blackwell RTX 5090 throughput &amp; convergence hill-climbing, and 1.7-hour proof-of-concept training run &bull;
+      2026-11-28 &bull; Based on <a href="https://arxiv.org/abs/2507.07955">H-Net (arXiv:2507.07955)</a> &amp; Cartesia <em>From Tokens to Bytes I &amp; II</em>
+    </p>
+  </header>
+
+  <div class="grid-4">
+    <div class="stat">
+      <div class="label">Final Model Size</div>
+      <div class="val">88.97M params</div>
+      <div class="sub">170.18 MiB (178.44 MB) on disk (BF16 + FP32 residuals/SSM)</div>
+    </div>
+    <div class="stat">
+      <div class="label">Total Training Time</div>
+      <div class="val">102.0 min (1.70h)</div>
+      <div class="sub">88m Base Pretrain + 14m Chat SFT on 1&times; RTX 5090</div>
+    </div>
+    <div class="stat">
+      <div class="label">Held-Out Val BPB</div>
+      <div class="val">1.1300 &rarr; 0.6976</div>
+      <div class="sub">Pretrain val BPB 1.1300 &bull; Chat SFT val BPB 0.6976</div>
+    </div>
+    <div class="stat">
+      <div class="label">Speedup Hill-Climb (140 Runs)</div>
+      <div class="val">5.2&ndash;5.9&times; faster</div>
+      <div class="sub">141.9 KB/s R0 &rarr; 746 KB/s V4-BF16 (15m champ: 1.2265) &rarr; 834 KB/s V4-MXFP8 (5m: 1.3951 w/ Engram!)</div>
+    </div>
+  </div>
+
+  <h2>1. Hardware &amp; Software Environment</h2>
+  <div class="card">
+    <ul>
+      <li><strong>GPU:</strong> NVIDIA GeForce RTX 5090 (32,607 MiB VRAM, Blackwell <code>sm_120</code>, Driver 615.78.08, CUDA 13.4). Note: <code>airengine-serve</code> was holding 29.1 GB VRAM initially and was stopped to free 30.6 GB VRAM.</li>
+      <li><strong>CPU / RAM / Storage:</strong> AMD Ryzen 9 9900X3D (24 threads), 60 GB RAM, 768 GB free on <code>/home</code>.</li>
+      <li><strong>Stack:</strong> Python 3.12.14 via <code>uv</code>, <code>torch==2.14.1+cu130</code> (native <code>sm_120</code> + FlashAttention/cuDNN SDPA), <code>triton==3.8.0</code>. Zero fragile C++ CUDA extensions required (avoided GCC 16.2 / nvcc host-compiler incompatibilities).</li>
+    </ul>
+  </div>
+
+  <h2>2. Final Model Size &amp; Architecture Specification</h2>
+  <div class="two-col">
+    <div class="card">
+      <h3>Exact Final Checkpoint Footprint</h3>
+      <table>
+        <thead><tr><th>Artifact</th><th class="num">Size</th></tr></thead>
+        <tbody>
+          <tr><td><code>runs/sft/best.pt</code> (final chat model)</td><td class="num">170.18 MiB (178.44 MB)</td></tr>
+          <tr><td><code>runs/pretrain/final.pt</code> (base model)</td><td class="num">170.18 MiB (178.44 MB)</td></tr>
+          <tr><td>Total trainable parameters</td><td class="num">88,969,824 (88.97M)</td></tr>
+          <tr><td>BF16 parameters</td><td class="num">88,755,712 (99.76%)</td></tr>
+          <tr><td>FP32 parameters (<code>residual_proj</code>, <code>A_log</code>, <code>dt_bias</code>, <code>D</code>)</td><td class="num">214,112 (0.24%)</td></tr>
+          <tr><td>Raw tensor payload</td><td class="num">170.10 MiB</td></tr>
+          <tr><td>Streaming inference speed (<code>step()</code>)</td><td class="num">~230 B/s (~50 tok-eq/s)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h3>2-Stage H-Net Parameter &amp; Hierarchy Breakdown</h3>
+      <table>
+        <thead><tr><th>Stage</th><th>Layout &amp; Width</th><th class="num">Params</th><th class="num">Share</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Stage 0</strong> (Bytes &rarr; ~2.7&times;)</td><td><code>m4</code> + <code>m4</code>, <code>D=256</code>, embed/head 256</td><td class="num">3.78M</td><td class="num">4.3%</td></tr>
+          <tr><td><strong>Stage 1</strong> (~2.7&times; &rarr; ~6.3&times;)</td><td><code>T1m4</code> + <code>m4T1</code>, <code>D=384</code>, SWA 512</td><td class="num">12.42M</td><td class="num">14.0%</td></tr>
+          <tr><td><strong>Main Stage</strong> (Compressed)</td><td><code>T12</code>, <code>D=640</code>, 10h&times;64d, SwiGLU 2304</td><td class="num">72.76M</td><td class="num">81.8%</td></tr>
+          <tr class="win"><td><strong>Total</strong></td><td><code>["m4", ["T1m4", ["T12"], "m4T1"], "m4"]</code></td><td class="num"><strong>88.97M</strong></td><td class="num"><strong>100%</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card">
+    <h3>Faithful Paper + Blog Design Decisions</h3>
+    <ul>
+      <li><strong>Zero Hand-Crafted Tokenizer (<code>vocab_size = 256</code>):</strong> Raw UTF-8 bytes with collision-free invalid UTF-8 control bytes: <code>IM_START=250</code>, <code>IM_END=251</code>, <code>PAD=253</code>, <code>BOS=254</code>, <code>EOS=255</code>.</li>
+      <li><strong>Dynamic Chunking (Paper &sect;2.2):</strong> Identity-initialized cosine-similarity <code>RoutingModule</code> (FP32 normalized), boundary selection <code>ChunkLayer</code>, custom exact FP32-register Triton EMA smoother <code>DeChunkLayer</code>, Straight-Through Estimator (STE) confidence scaling, FP32 zero-init <code>residual_proj</code>, trainable <code>pad_dimension</code> expansion / slice contraction, post-network RMSNorm Balance, and ratio loss (&alpha; = 0.03, target ratios <code>[3.0, 2.5]</code>).</li>
+      <li><strong>Modern Pretraining &amp; Speedrun Upgrades (Cartesia Oct 2026 Blogs + 2025 arXiv):</strong> Hybrid <strong>NorMuon</strong> (<a href="https://arxiv.org/abs/2510.05491">arXiv:2510.05491</a>) with <strong>Polar Express</strong> minimax orthogonalization (<a href="https://arxiv.org/abs/2505.16932">arXiv:2505.16932</a>) + <strong>Cautious Weight Decay</strong> (<a href="https://arxiv.org/abs/2510.12402">arXiv:2510.12402</a>), QK-RMSNorm in all Transformer attention blocks, stage-wise LR modulation (&lambda;<sup>s</sup> = <code>[2.5, 1.5, 1.0]</code>), and WSD schedule (4% warmup, 76% stable plateau, 20% smooth cosine cooldown).</li>
+    </ul>
+  </div>
+
+  <h2>3. What We Tried — Throughput &amp; Kernel Hill-Climbing</h2>
+  <div class="card">
+    <p>Every optimization round was guided by CUDA event component profiling on the RTX 5090 and verified by unit tests (<code>pytest</code>) before keeping.</p>
+    <table>
+      <thead>
+        <tr><th>Round</th><th>What Was Tried</th><th class="num">Throughput</th><th class="num">Peak VRAM</th><th>Status &amp; Key Finding</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>R0</strong></td>
+          <td>Eager PyTorch baseline (<code>B=8, L=2048, Q=64</code>, FlexAttention varlen, PyTorch chunked SSD, eager NorMuon)</td>
+          <td class="num">141,895 B/s</td>
+          <td class="num">11.30 GB</td>
+          <td><span class="badge b-info">Baseline</span> Profile exposed <code>opt=29.4ms</code> (28%), <code>create_block_mask=13.5ms</code>, and 16&times; <code>(C,H,Q,Q)</code> HBM bloat.</td>
+        </tr>
+        <tr>
+          <td><strong>R0b</strong></td>
+          <td>Naive <code>torch.compile</code> on blocks (<code>B=24, L=2048</code>)</td>
+          <td class="num">253,053 B/s</td>
+          <td class="num">22.80 GB</td>
+          <td><span class="badge b-warn">Partial</span> Caught 2 dynamo bugs: <code>RotaryEmbedding.max().item()</code> graph break (14&times;/fwd) and <code>residual=None</code> hitting <code>recompile_limit=8</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>R1</strong></td>
+          <td>Fused Triton <code>causal_conv1d+SiLU</code>, <code>custom_op</code> Triton state scan, pre-allocated zero-sync RoPE, zero-recompile residual, precomputed <code>SSDChunkMeta</code></td>
+          <td class="num">239,233 B/s</td>
+          <td class="num">20.13 GB</td>
+          <td><span class="badge b-good">Kept</span> <code>s0_enc</code> dropped 5.07ms &rarr; 4.06ms; eliminated graph breaks, but <code>create_block_mask</code> still dominated attention (13.5ms).</td>
+        </tr>
+        <tr>
+          <td><strong>R2</strong></td>
+          <td>Replaced <code>create_block_mask</code>+FlexAttention with packed-scatter native cuDNN Blackwell Flash SDPA (<code>is_causal=True</code>) + batched 3D <code>bmm</code> Polar Express + <code>_foreach_</code> Cautious AdamW + <code>cache_size_limit=64</code></td>
+          <td class="num">345,675 B/s</td>
+          <td class="num">21.33 GB</td>
+          <td><span class="badge b-good">Kept (+2.44&times;)</span> Slashed <code>s1_enc</code> (7.21&rarr;3.23ms), <code>main</code> (7.25&rarr;3.40ms), <code>s1_dec</code> (6.74&rarr;3.41ms), AdamW (3.1ms).</td>
+        </tr>
+        <tr>
+          <td><strong>R3</strong></td>
+          <td>Vendored Apache-2.0 pure-Triton Mamba-2 SSD (<code>mamba_chunk_scan_combined</code>, <code>Q=256</code>) + Triton gated RMSNorm + <code>compileT</code> (compile Transformer blocks only)</td>
+          <td class="num">387,315 B/s</td>
+          <td class="num">21.65 GB</td>
+          <td><span class="badge b-good">Kept (+2.73&times;)</span> Single Mamba-2 layer SSD dropped <strong>8.85ms &rarr; 1.26ms (7.0&times;)</strong> and saved ~810 MB/layer, fitting <code>B=32</code>.</td>
+        </tr>
+        <tr class="win">
+          <td><strong>R4</strong></td>
+          <td>Split-T parallel <code>causal_conv1d</code> backward kernel (<code>SPLIT_T=16</code> across SMs instead of 10 serialized blocks) + zero steady-state recompiles</td>
+          <td class="num"><strong>500&ndash;671 KB/s</strong></td>
+          <td class="num"><strong>21.9&ndash;22.1 GB</strong></td>
+          <td><span class="badge b-good">Winner (3.5&ndash;4.7&times;)</span> <code>causal_conv1d</code> fwd+bwd dropped <strong>2.04ms &rarr; 0.76ms (2.68&times;)</strong>; steady ~500 KB/s early &amp; 350&ndash;370 KB/s at 6.3&times; learned compression.</td>
+        </tr>
+        <tr class="fail">
+          <td><strong>Failed</strong></td>
+          <td><code>B=48, L=2048</code> or <code>B=24, L=4096</code> without activation checkpointing</td>
+          <td class="num">OOM</td>
+          <td class="num">&gt;31.4 GB</td>
+          <td><span class="badge b-bad">Rejected</span> Exceeded 30.6 GB free VRAM; <code>B=32, L=2048</code> leaves ~9 GB safety margin against dynamic chunk variance.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>4. What We Tried — Convergence &amp; Architecture Hill-Climbing</h2>
+  <div class="card">
+    <p>All trials trained on identical <strong>55-second fixed wall-clock</strong> budgets on the RTX 5090 with real FineWeb-Edu + Cosmopedia-v2 shards and evaluated on the exact same 16 held-out validation batches.</p>
+    <table>
+      <thead>
+        <tr><th>Trial</th><th class="num">Params</th><th class="num">Steps</th><th class="num">Bytes/s</th><th class="num">Val Comp</th><th class="num">Held-Out Val BPB</th><th>Outcome</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>53M_NorMuon_lr015_ga4</code></td><td class="num">53.6M</td><td class="num">112</td><td class="num">531,657</td><td class="num">7.45&times;</td><td class="num">2.2310</td><td><span class="badge b-bad">Too small</span> Only +5% faster than 89M but -0.39 BPB worse.</td></tr>
+        <tr><td><code>89M_NorMuon_lr020_ga4</code></td><td class="num">89.0M</td><td class="num">112</td><td class="num">533,035</td><td class="num">7.40&times;</td><td class="num">2.1125</td><td><span class="badge b-warn">LR too high</span> Overshot optimal Muon step size.</td></tr>
+        <tr><td><code>89M_AdamW_lr15e-4_ga4</code></td><td class="num">89.0M</td><td class="num">107</td><td class="num">507,585</td><td class="num">6.93&times;</td><td class="num">2.1074</td><td><span class="badge b-warn">Baseline opt</span> +1.9 GB higher VRAM &amp; +0.268 BPB worse than winner.</td></tr>
+        <tr><td><code>89M_NorMuon_lr008_ga4</code></td><td class="num">89.0M</td><td class="num">98</td><td class="num">463,147</td><td class="num">7.45&times;</td><td class="num">1.9386</td><td><span class="badge b-info">Good</span> Fewer steps than <code>GA=2</code> in short horizon.</td></tr>
+        <tr><td><code>89M_NorMuon_lr012_ga4</code></td><td class="num">89.0M</td><td class="num">106</td><td class="num">503,359</td><td class="num">7.44&times;</td><td class="num">1.9354</td><td><span class="badge b-info">Strong</span> Beat AdamW by -0.172 BPB; pinpoint <code>2.99&times;2.49</code> ratio.</td></tr>
+        <tr><td><code>135M_NorMuon_lr008_ga2</code></td><td class="num">131.8M</td><td class="num">171</td><td class="num">406,667</td><td class="num">7.73&times;</td><td class="num">1.8800</td><td><span class="badge b-info">Runner-up</span> Promising for 6&ndash;12h runs, slower per byte in 1.5h budget.</td></tr>
+        <tr class="win"><td><code>89M_NorMuon_lr008_ga2</code></td><td class="num"><strong>89.0M</strong></td><td class="num"><strong>210</strong></td><td class="num"><strong>499,184</strong></td><td class="num"><strong>7.87&times;</strong></td><td class="num"><strong>1.8393</strong></td><td><span class="badge b-good">Selected Winner</span> Best BPB/sec (-0.268 BPB vs AdamW), 21.8 GB VRAM.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>5. Bugs Caught &amp; Fixed Along the Way</h2>
+  <div class="card">
+    <ol>
+      <li><strong>Polar Express BF16 Singular-Value Overshoot (<code>optim.py</code>):</strong> Unit test <code>test_polar_express_orthogonality</code> caught top singular value blowing up to <code>2.21</code> without Amsel et al.'s <code>1.01</code> safety rescaling on iterations <code>0..steps-2</code>. Applying <code>(a/1.01, b/1.01^3, c/1.01^5)</code> locked all 128 singular values cleanly inside <code>[0.87, 1.13]</code> in 5 BF16 steps.</li>
+      <li><strong>Packed Q/K/V Head Scrambling Bug (<code>attention.py</code>):</strong> Caught during the 2-minute smoke test when Stage 1 chunking worked in packed mode (12 chunks) but collapsed to 1 chunk in unpacked inference! Root cause: <code>torch.cat((q, k, v), dim=-1)</code> concatenated along <code>head_dim</code> instead of stacking along dim 1 before <code>view(B, M, 3, H, hd)</code>. Fixed to <code>torch.stack((q, k, v), dim=1)</code> and locked down permanently with <code>test_hnet_packed_matches_unpacked_exact</code>.</li>
+      <li><strong>Chat SFT Code-Dump Contamination (<code>prepare_data.py</code>):</strong> Raw <code>smol-smoltalk</code> included ~10% Python coding tasks (<code>self-oss-instruct</code>), causing early SFT smoke replies to answer "Hi!" with <code>```python</code>. Rebuilt SFT mix to 72,579 pure natural conversations (<code>everyday-conversations-llama3.1-2k</code> upsampled 5&times; + filtered <code>smol-magpie-ultra-short</code> + <code>openhermes-50k</code>, zero fenced code blocks).</li>
+      <li><strong>Byte-Level Repetition Penalty Distortion (<code>chat.py</code> / <code>train_utils.py</code>):</strong> Per-byte repetition penalty over a 64-byte window penalized almost every ASCII letter equally without stopping phrase loops. Replaced with an exact byte-level 24-byte n-gram loop guard.</li>
+      <li><strong>Hill-Climb Benchmark Accounting Bug (<code>hillclimb.py</code>):</strong> Fixed <code>seq_len=4096</code> trial that originally reused a <code>seq_len=2048</code> dataset loader while counting 4096 bytes/seq; switched to exact <code>x.numel()</code> accounting before all reported numbers.</li>
+    </ol>
+  </div>
+
+  <h2>6. Full 1.7-Hour Training Curves &amp; Metrics</h2>
+  <div class="card">
+    <h3>Phase 1 — Base Pretraining (88.0 min &bull; 15,094 steps &bull; 1.978 GB / ~433M tok-eq &bull; 70% FineWeb-Edu + 30% Cosmopedia-v2)</h3>
+    <svg viewBox="0 0 760 280" class="chart-svg" role="img" aria-label="Phase 1 Base Pretraining — Bits-Per-Byte (BPB) vs Wall-Clock Time">
+<rect x="0" y="0" width="760" height="280" rx="10" fill="#0f172a"/>
+<text x="58" y="22" fill="#e2e8f0" font-size="13" font-weight="600">Phase 1 Base Pretraining — Bits-Per-Byte (BPB) vs Wall-Clock Time</text>
+<line x1="58" y1="238.0" x2="738" y2="238.0" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="242.0" fill="#94a3b8" font-size="11" text-anchor="end">1.05</text>
+<line x1="58" y1="197.2" x2="738" y2="197.2" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="201.2" fill="#94a3b8" font-size="11" text-anchor="end">1.32</text>
+<line x1="58" y1="156.4" x2="738" y2="156.4" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="160.4" fill="#94a3b8" font-size="11" text-anchor="end">1.59</text>
+<line x1="58" y1="115.6" x2="738" y2="115.6" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="119.6" fill="#94a3b8" font-size="11" text-anchor="end">1.86</text>
+<line x1="58" y1="74.8" x2="738" y2="74.8" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="78.8" fill="#94a3b8" font-size="11" text-anchor="end">2.13</text>
+<line x1="58" y1="34.0" x2="738" y2="34.0" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="38.0" fill="#94a3b8" font-size="11" text-anchor="end">2.40</text>
+<line x1="58.0" y1="34" x2="58.0" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="58.0" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">0</text>
+<line x1="171.3" y1="34" x2="171.3" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="171.3" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">15</text>
+<line x1="284.7" y1="34" x2="284.7" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="284.7" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">30</text>
+<line x1="398.0" y1="34" x2="398.0" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="398.0" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">45</text>
+<line x1="511.3" y1="34" x2="511.3" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="511.3" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">60</text>
+<line x1="624.7" y1="34" x2="624.7" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="624.7" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">75</text>
+<line x1="738.0" y1="34" x2="738.0" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="738.0" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">90</text>
+<text x="398.0" y="277" fill="#94a3b8" font-size="11" text-anchor="middle">Elapsed Time (minutes) — WSD Cooldown begins at 70.4 min</text>
+<text x="16" y="136.0" fill="#94a3b8" font-size="11" text-anchor="middle" transform="rotate(-90 16 136.0)">BPB (lower is better)</text>
+<path d="M62.6,41.1 L66.1,104.1 L69.4,124.6 L72.7,113.1 L76.0,131.1 L79.2,138.3 L82.5,136.3 L85.9,151.7 L89.2,148.9 L92.5,148.9 L95.9,156.8 L99.2,156.9 L102.6,165.1 L106.7,169.3 L110.2,170.8 L113.6,171.1 L117.0,179.0 L120.4,171.1 L123.8,182.1 L127.3,186.6 L130.8,184.5 L134.2,185.7 L137.7,188.8 L141.1,181.4 L144.6,186.2 L148.1,194.5 L151.6,187.2 L155.1,179.5 L158.6,192.7 L162.1,192.1 L165.5,188.8 L169.0,202.6 L172.5,195.7 L176.0,186.1 L179.5,195.1 L183.8,196.7 L188.5,200.2 L193.2,200.8 L198.0,194.7 L202.7,196.2 L207.3,201.9 L211.9,192.3 L216.6,198.9 L221.2,189.8 L225.9,199.5 L230.5,204.1 L235.0,196.9 L239.9,204.4 L244.4,201.7 L249.0,206.4 L253.7,204.8 L258.4,203.7 L263.1,201.9 L267.7,202.3 L272.3,204.4 L276.9,199.4 L281.6,202.6 L286.4,206.5 L291.0,206.2 L295.6,207.3 L300.4,203.7 L305.1,205.6 L309.8,212.2 L314.5,198.6 L319.1,210.7 L323.8,203.2 L328.5,202.4 L333.2,202.4 L337.9,205.9 L342.6,202.4 L347.2,207.4 L351.9,214.2 L356.7,215.2 L361.3,216.7 L365.9,213.3 L370.6,211.3 L375.3,210.1 L380.1,216.9 L384.8,214.3 L389.5,213.5 L394.2,214.4 L398.9,213.1 L403.6,210.4 L408.3,212.7 L412.8,213.1 L417.5,211.1 L422.3,213.7 L426.9,208.4 L431.6,213.9 L436.2,216.3 L440.8,216.1 L445.5,214.6 L450.2,217.7 L455.0,215.6 L459.7,207.7 L464.3,211.7 L469.2,210.5 L473.8,214.7 L478.4,214.9 L483.2,213.5 L487.8,218.9 L492.4,205.0 L497.2,212.9 L501.9,211.8 L506.6,207.7 L511.4,206.0 L516.1,217.0 L520.7,217.9 L525.5,212.3 L530.2,213.0 L534.9,217.2 L539.5,215.4 L544.1,214.4 L548.7,213.7 L553.5,215.2 L558.3,216.5 L563.0,209.7 L567.7,220.7 L572.4,212.7 L577.1,215.8 L581.8,216.7 L586.5,214.1 L591.2,217.9 L595.7,220.0 L600.4,214.9 L605.1,210.4 L609.9,215.1 L614.7,212.4 L619.3,212.9 L624.1,224.7 L628.7,222.7 L633.4,221.0 L638.1,220.5 L642.7,220.3 L647.5,216.7 L652.3,222.8 L656.9,224.3 L661.6,215.1 L666.3,220.5 L671.0,223.9 L675.7,222.7 L680.5,221.7 L685.2,226.3 L689.9,222.8 L694.8,219.6 L699.6,212.9 L704.3,226.3 L709.0,220.0 L713.7,217.2 L718.5,221.5" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="378" y1="18" x2="394" y2="18" stroke="#38bdf8" stroke-width="2.5"/>
+<text x="400" y="22" fill="#cbd5e1" font-size="11">Train BPB</text>
+<path d="M103.3,163.3 L148.7,187.7 L194.0,196.1 L239.4,200.7 L284.8,204.4 L330.1,207.0 L375.4,209.1 L420.8,210.7 L466.2,212.8 L511.5,212.7 L556.9,214.6 L602.2,215.8 L647.6,220.8 L692.9,225.2 L722.9,225.9" fill="none" stroke="#f97316" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="103.3" cy="163.3" r="3.2" fill="#f97316"/>
+<circle cx="148.7" cy="187.7" r="3.2" fill="#f97316"/>
+<circle cx="194.0" cy="196.1" r="3.2" fill="#f97316"/>
+<circle cx="239.4" cy="200.7" r="3.2" fill="#f97316"/>
+<circle cx="284.8" cy="204.4" r="3.2" fill="#f97316"/>
+<circle cx="330.1" cy="207.0" r="3.2" fill="#f97316"/>
+<circle cx="375.4" cy="209.1" r="3.2" fill="#f97316"/>
+<circle cx="420.8" cy="210.7" r="3.2" fill="#f97316"/>
+<circle cx="466.2" cy="212.8" r="3.2" fill="#f97316"/>
+<circle cx="511.5" cy="212.7" r="3.2" fill="#f97316"/>
+<circle cx="556.9" cy="214.6" r="3.2" fill="#f97316"/>
+<circle cx="602.2" cy="215.8" r="3.2" fill="#f97316"/>
+<circle cx="647.6" cy="220.8" r="3.2" fill="#f97316"/>
+<circle cx="692.9" cy="225.2" r="3.2" fill="#f97316"/>
+<circle cx="722.9" cy="225.9" r="3.2" fill="#f97316"/>
+<line x1="518" y1="18" x2="534" y2="18" stroke="#f97316" stroke-width="2.5"/>
+<text x="540" y="22" fill="#cbd5e1" font-size="11">Val BPB</text>
+</svg>
+    <svg viewBox="0 0 760 280" class="chart-svg" role="img" aria-label="Phase 1 Learned Dynamic Compression Ratios (Target: 3.0x × 2.5x = 7.5x)">
+<rect x="0" y="0" width="760" height="280" rx="10" fill="#0f172a"/>
+<text x="58" y="22" fill="#e2e8f0" font-size="13" font-weight="600">Phase 1 Learned Dynamic Compression Ratios (Target: 3.0x × 2.5x = 7.5x)</text>
+<line x1="58" y1="238.0" x2="738" y2="238.0" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="242.0" fill="#94a3b8" font-size="11" text-anchor="end">1.00</text>
+<line x1="58" y1="197.2" x2="738" y2="197.2" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="201.2" fill="#94a3b8" font-size="11" text-anchor="end">2.50</text>
+<line x1="58" y1="156.4" x2="738" y2="156.4" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="160.4" fill="#94a3b8" font-size="11" text-anchor="end">4.00</text>
+<line x1="58" y1="115.6" x2="738" y2="115.6" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="119.6" fill="#94a3b8" font-size="11" text-anchor="end">5.50</text>
+<line x1="58" y1="74.8" x2="738" y2="74.8" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="78.8" fill="#94a3b8" font-size="11" text-anchor="end">7.00</text>
+<line x1="58" y1="34.0" x2="738" y2="34.0" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="38.0" fill="#94a3b8" font-size="11" text-anchor="end">8.50</text>
+<line x1="58.0" y1="34" x2="58.0" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="58.0" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">0</text>
+<line x1="171.3" y1="34" x2="171.3" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="171.3" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">15</text>
+<line x1="284.7" y1="34" x2="284.7" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="284.7" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">30</text>
+<line x1="398.0" y1="34" x2="398.0" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="398.0" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">45</text>
+<line x1="511.3" y1="34" x2="511.3" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="511.3" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">60</text>
+<line x1="624.7" y1="34" x2="624.7" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="624.7" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">75</text>
+<line x1="738.0" y1="34" x2="738.0" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="738.0" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">90</text>
+<text x="398.0" y="277" fill="#94a3b8" font-size="11" text-anchor="middle">Elapsed Time (minutes)</text>
+<text x="16" y="136.0" fill="#94a3b8" font-size="11" text-anchor="middle" transform="rotate(-90 16 136.0)">Compression (x)</text>
+<path d="M58.0,215.4 L62.6,203.0 L66.1,190.3 L69.4,185.0 L72.7,185.6 L76.0,183.9 L79.2,182.5 L82.5,186.5 L85.9,184.3 L89.2,185.4 L92.5,186.9 L95.9,186.2 L99.2,186.3 L102.6,187.5 L106.7,186.4 L110.2,187.1 L113.6,187.8 L117.0,191.7 L120.4,188.1 L123.8,193.0 L127.3,188.3 L130.8,188.1 L134.2,191.5 L137.7,190.7 L141.1,194.0 L144.6,193.2 L148.1,189.9 L151.6,190.6 L155.1,192.8 L158.6,190.0 L162.1,188.5 L165.5,188.8 L169.0,189.1 L172.5,191.2 L176.0,192.5 L179.5,189.7 L183.8,189.7 L188.5,190.5 L193.2,191.2 L198.0,188.2 L202.7,191.2 L207.3,191.0 L211.9,191.4 L216.6,191.2 L221.2,191.5 L225.9,190.5 L230.5,191.0 L235.0,191.7 L239.9,189.7 L244.4,190.6 L249.0,193.6 L253.7,191.3 L258.4,190.4 L263.1,190.7 L267.7,190.5 L272.3,191.5 L276.9,194.0 L281.6,192.5 L286.4,191.6 L291.0,190.6 L295.6,190.8 L300.4,191.9 L305.1,192.2 L309.8,190.3 L314.5,191.5 L319.1,191.1 L323.8,192.6 L328.5,193.2 L333.2,191.8 L337.9,193.1 L342.6,191.6 L347.2,192.7 L351.9,189.3 L356.7,189.9 L361.3,190.6 L365.9,191.9 L370.6,191.0 L375.3,191.1 L380.1,189.5 L384.8,190.2 L389.5,191.5 L394.2,191.1 L398.9,191.2 L403.6,189.6 L408.3,189.9 L412.8,190.9 L417.5,191.4 L422.3,190.7 L426.9,193.5 L431.6,189.6 L436.2,191.9 L440.8,189.8 L445.5,192.3 L450.2,191.3 L455.0,189.9 L459.7,191.6 L464.3,192.4 L469.2,192.1 L473.8,191.1 L478.4,191.8 L483.2,192.8 L487.8,190.9 L492.4,192.5 L497.2,192.0 L501.9,191.8 L506.6,193.3 L511.4,192.1 L516.1,190.5 L520.7,191.2 L525.5,191.7 L530.2,191.4 L534.9,191.1 L539.5,190.6 L544.1,191.5 L548.7,191.8 L553.5,191.2 L558.3,193.4 L563.0,191.5 L567.7,190.5 L572.4,191.5 L577.1,191.8 L581.8,191.4 L586.5,192.3 L591.2,191.5 L595.7,192.6 L600.4,191.0 L605.1,193.8 L609.9,191.9 L614.7,191.1 L619.3,190.7 L624.1,190.5 L628.7,191.5 L633.4,191.5 L638.1,191.5 L642.7,190.6 L647.5,191.7 L652.3,193.3 L656.9,190.9 L661.6,192.6 L666.3,191.9 L671.0,191.5 L675.7,191.8 L680.5,191.3 L685.2,190.9 L689.9,192.2 L694.8,192.1 L699.6,193.3 L704.3,192.0 L709.0,192.9 L713.7,192.3 L718.5,192.6" fill="none" stroke="#a78bfa" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="378" y1="18" x2="394" y2="18" stroke="#a78bfa" stroke-width="2.5"/>
+<text x="400" y="22" fill="#cbd5e1" font-size="11">Stage 0 Ratio</text>
+<path d="M58.0,230.6 L62.6,190.5 L66.1,196.5 L69.4,195.7 L72.7,194.9 L76.0,197.8 L79.2,198.9 L82.5,199.4 L85.9,194.9 L89.2,196.7 L92.5,195.7 L95.9,195.8 L99.2,200.0 L102.6,202.7 L106.7,195.2 L110.2,198.4 L113.6,197.2 L117.0,199.3 L120.4,198.5 L123.8,195.1 L127.3,198.0 L130.8,196.7 L134.2,197.6 L137.7,197.8 L141.1,196.6 L144.6,195.6 L148.1,196.6 L151.6,195.7 L155.1,195.6 L158.6,195.9 L162.1,200.5 L165.5,199.8 L169.0,198.2 L172.5,198.3 L176.0,197.6 L179.5,199.5 L183.8,197.3 L188.5,197.7 L193.2,198.0 L198.0,199.6 L202.7,196.6 L207.3,199.1 L211.9,197.1 L216.6,199.9 L221.2,200.5 L225.9,200.1 L230.5,197.7 L235.0,199.7 L239.9,199.3 L244.4,198.8 L249.0,195.8 L253.7,199.4 L258.4,201.7 L263.1,199.4 L267.7,198.1 L272.3,198.7 L276.9,197.1 L281.6,198.5 L286.4,199.3 L291.0,199.1 L295.6,200.1 L300.4,199.3 L305.1,199.6 L309.8,201.2 L314.5,200.5 L319.1,200.1 L323.8,200.5 L328.5,199.3 L333.2,201.2 L337.9,200.6 L342.6,200.7 L347.2,199.3 L351.9,202.2 L356.7,200.4 L361.3,201.0 L365.9,199.3 L370.6,201.7 L375.3,201.7 L380.1,203.0 L384.8,200.1 L389.5,201.9 L394.2,201.2 L398.9,201.5 L403.6,202.8 L408.3,202.2 L412.8,201.5 L417.5,201.7 L422.3,200.2 L426.9,199.8 L431.6,201.6 L436.2,200.6 L440.8,202.0 L445.5,199.3 L450.2,200.7 L455.0,201.8 L459.7,200.2 L464.3,201.4 L469.2,200.1 L473.8,202.3 L478.4,201.1 L483.2,200.6 L487.8,200.2 L492.4,196.3 L497.2,202.3 L501.9,202.0 L506.6,200.1 L511.4,200.8 L516.1,201.1 L520.7,201.7 L525.5,201.1 L530.2,201.2 L534.9,202.9 L539.5,201.3 L544.1,201.6 L548.7,201.8 L553.5,201.7 L558.3,200.8 L563.0,201.1 L567.7,201.4 L572.4,202.2 L577.1,202.2 L581.8,202.3 L586.5,200.1 L591.2,201.3 L595.7,199.9 L600.4,202.1 L605.1,199.0 L609.9,202.4 L614.7,201.2 L619.3,202.2 L624.1,203.4 L628.7,202.2 L633.4,201.1 L638.1,201.3 L642.7,202.1 L647.5,201.8 L652.3,202.0 L656.9,201.7 L661.6,201.4 L666.3,201.4 L671.0,201.8 L675.7,201.5 L680.5,201.2 L685.2,203.2 L689.9,202.1 L694.8,200.8 L699.6,201.5 L704.3,201.5 L709.0,200.7 L713.7,200.9 L718.5,202.5" fill="none" stroke="#34d399" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="518" y1="18" x2="534" y2="18" stroke="#34d399" stroke-width="2.5"/>
+<text x="540" y="22" fill="#cbd5e1" font-size="11">Stage 1 Ratio</text>
+<path d="M58.0,201.9 L62.6,94.5 L66.1,76.0 L69.4,60.2 L72.7,59.6 L76.0,63.8 L79.2,63.5 L82.5,74.8 L85.9,56.0 L89.2,64.0 L92.5,65.1 L95.9,63.8 L99.2,76.1 L102.6,86.8 L106.7,62.4 L110.2,73.3 L113.6,71.6 L117.0,87.2 L120.4,76.1 L123.8,79.2 L127.3,75.3 L130.8,71.0 L134.2,82.0 L137.7,80.6 L141.1,85.6 L144.6,80.9 L148.1,75.3 L151.6,74.4 L155.1,80.2 L158.6,73.7 L162.1,82.6 L165.5,81.5 L169.0,77.5 L172.5,83.2 L176.0,84.4 L179.5,83.0 L183.8,76.7 L188.5,79.7 L193.2,82.3 L198.0,79.3 L202.7,78.5 L207.3,84.8 L211.9,80.6 L216.6,87.6 L221.2,89.9 L225.9,86.4 L230.5,81.2 L235.0,88.2 L239.9,82.3 L244.4,82.9 L249.0,82.5 L253.7,86.5 L258.4,90.6 L263.1,85.0 L267.7,81.1 L272.3,85.0 L276.9,87.1 L281.6,86.9 L286.4,86.8 L291.0,84.1 L295.6,87.1 L300.4,87.6 L305.1,89.3 L309.8,88.8 L314.5,90.0 L319.1,87.6 L323.8,92.5 L328.5,90.7 L333.2,92.5 L337.9,94.1 L342.6,90.8 L347.2,89.6 L351.9,89.5 L356.7,85.7 L361.3,88.9 L365.9,87.6 L370.6,91.9 L375.3,92.1 L380.1,92.3 L384.8,85.7 L389.5,93.6 L394.2,90.7 L398.9,91.9 L403.6,91.8 L408.3,90.7 L412.8,91.0 L417.5,93.0 L422.3,87.2 L426.9,93.0 L431.6,88.4 L436.2,91.1 L440.8,90.1 L445.5,88.6 L450.2,90.0 L455.0,89.6 L459.7,89.3 L464.3,94.5 L469.2,90.3 L473.8,93.8 L478.4,92.2 L483.2,93.4 L487.8,87.9 L492.4,81.0 L497.2,95.8 L501.9,94.7 L506.6,93.2 L511.4,92.2 L516.1,88.9 L520.7,92.5 L525.5,92.1 L530.2,91.6 L534.9,95.4 L539.5,89.9 L544.1,93.1 L548.7,94.1 L553.5,92.5 L558.3,95.1 L563.0,91.5 L567.7,90.0 L572.4,94.6 L577.1,95.1 L581.8,94.6 L586.5,90.6 L591.2,92.2 L595.7,91.0 L600.4,93.1 L605.1,91.4 L609.9,96.0 L614.7,90.8 L619.3,92.5 L624.1,95.4 L628.7,94.6 L633.4,91.4 L638.1,92.2 L642.7,92.0 L647.5,94.0 L652.3,98.1 L656.9,91.6 L661.6,94.9 L666.3,93.3 L671.0,93.4 L675.7,93.2 L680.5,91.5 L685.2,95.8 L689.9,96.0 L694.8,92.1 L699.6,96.9 L704.3,93.8 L709.0,93.6 L713.7,93.0 L718.5,97.7" fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="658" y1="18" x2="674" y2="18" stroke="#fbbf24" stroke-width="2.5"/>
+<text x="680" y="22" fill="#cbd5e1" font-size="11">Total Compression</text>
+</svg>
+    <p>Held-out validation BPB dropped smoothly throughout the WSD plateau (<code>1.5441</code> @ 6m &rarr; <code>1.2969</code> @ 24m &rarr; <code>1.2172</code> @ 60m) and dived to <strong><code>1.1300</code></strong> during the final 20% cosine cooldown (70.4m&ndash;88.0m) with zero loss spikes or OOMs (steady 99% GPU util, 70&deg;C, 22.1 GB VRAM).</p>
+  </div>
+  <div class="card">
+    <h3>Phase 2 — Chat SFT (14.0 min &bull; 4,216 steps &bull; 274.2 MB / ~3.6 epochs over 72,579 conversations &bull; Assistant-only loss)</h3>
+    <svg viewBox="0 0 760 280" class="chart-svg" role="img" aria-label="Phase 2 Chat SFT — Assistant-Only BPB vs Wall-Clock Time">
+<rect x="0" y="0" width="760" height="280" rx="10" fill="#0f172a"/>
+<text x="58" y="22" fill="#e2e8f0" font-size="13" font-weight="600">Phase 2 Chat SFT — Assistant-Only BPB vs Wall-Clock Time</text>
+<line x1="58" y1="238.0" x2="738" y2="238.0" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="242.0" fill="#94a3b8" font-size="11" text-anchor="end">0.55</text>
+<line x1="58" y1="197.2" x2="738" y2="197.2" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="201.2" fill="#94a3b8" font-size="11" text-anchor="end">0.71</text>
+<line x1="58" y1="156.4" x2="738" y2="156.4" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="160.4" fill="#94a3b8" font-size="11" text-anchor="end">0.87</text>
+<line x1="58" y1="115.6" x2="738" y2="115.6" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="119.6" fill="#94a3b8" font-size="11" text-anchor="end">1.03</text>
+<line x1="58" y1="74.8" x2="738" y2="74.8" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="78.8" fill="#94a3b8" font-size="11" text-anchor="end">1.19</text>
+<line x1="58" y1="34.0" x2="738" y2="34.0" stroke="#1e293b" stroke-width="1"/>
+<text x="50" y="38.0" fill="#94a3b8" font-size="11" text-anchor="end">1.35</text>
+<line x1="58.0" y1="34" x2="58.0" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="58.0" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">0</text>
+<line x1="171.3" y1="34" x2="171.3" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="171.3" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">2</text>
+<line x1="284.7" y1="34" x2="284.7" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="284.7" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">5</text>
+<line x1="398.0" y1="34" x2="398.0" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="398.0" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">7</text>
+<line x1="511.3" y1="34" x2="511.3" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="511.3" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">10</text>
+<line x1="624.7" y1="34" x2="624.7" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="624.7" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">12</text>
+<line x1="738.0" y1="34" x2="738.0" y2="238" stroke="#1e293b" stroke-width="1"/>
+<text x="738.0" y="262" fill="#94a3b8" font-size="11" text-anchor="middle">14</text>
+<text x="398.0" y="277" fill="#94a3b8" font-size="11" text-anchor="middle">Elapsed Time (minutes)</text>
+<text x="16" y="136.0" fill="#94a3b8" font-size="11" text-anchor="middle" transform="rotate(-90 16 136.0)">BPB (lower is better)</text>
+<path d="M58.0,48.1 L68.4,61.5 L76.9,74.3 L85.5,130.0 L94.2,149.5 L102.6,143.7 L111.2,174.6 L119.7,185.3 L128.5,169.5 L137.4,197.3 L146.2,177.7 L155.3,188.4 L163.8,185.5 L172.1,197.3 L180.8,184.0 L189.0,171.1 L197.6,191.0 L225.1,200.1 L233.8,209.6 L242.1,181.2 L250.8,207.2 L259.6,194.2 L268.3,184.6 L276.7,180.4 L285.4,162.5 L293.8,192.0 L302.5,195.8 L311.1,180.8 L319.7,194.5 L328.5,192.3 L337.3,185.4 L349.3,200.1 L357.8,219.5 L366.5,179.5 L375.1,191.8 L383.7,220.0 L392.2,199.6 L401.0,200.3 L408.4,218.9 L414.9,209.5 L422.5,191.5 L429.1,216.1 L435.5,217.5 L442.0,195.0 L448.5,196.8 L454.9,215.8 L461.4,206.5 L467.8,229.7 L474.3,206.9 L483.0,204.2 L489.4,205.3 L495.9,210.8 L502.3,201.4 L509.1,176.6 L515.6,174.9 L522.0,219.8 L528.5,208.5 L534.9,211.7 L541.4,210.3 L547.8,215.4 L554.3,218.2 L560.7,206.2 L567.2,214.5 L573.6,220.6 L580.1,204.3 L586.5,208.5 L593.0,218.6 L599.4,212.6 L606.1,220.6 L612.6,220.9 L619.0,199.7 L628.1,213.4 L634.5,215.6 L640.9,209.8 L647.4,209.6 L653.9,207.2 L660.3,217.0 L666.7,200.1 L673.2,210.3 L679.7,205.0 L686.2,207.0 L692.9,205.4 L699.5,210.4 L705.9,200.6 L712.4,204.8" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="378" y1="18" x2="394" y2="18" stroke="#38bdf8" stroke-width="2.5"/>
+<text x="400" y="22" fill="#cbd5e1" font-size="11">SFT Train BPB</text>
+<path d="M58.0,63.7 L198.7,188.2 L339.4,195.1 L620.8,198.3 L714.6,200.4" fill="none" stroke="#22c55e" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="58.0" cy="63.7" r="3.2" fill="#22c55e"/>
+<circle cx="198.7" cy="188.2" r="3.2" fill="#22c55e"/>
+<circle cx="339.4" cy="195.1" r="3.2" fill="#22c55e"/>
+<circle cx="620.8" cy="198.3" r="3.2" fill="#22c55e"/>
+<circle cx="714.6" cy="200.4" r="3.2" fill="#22c55e"/>
+<line x1="518" y1="18" x2="534" y2="18" stroke="#22c55e" stroke-width="2.5"/>
+<text x="540" y="22" fill="#cbd5e1" font-size="11">Chat Val BPB</text>
+</svg>
+    <p>Held-out chat validation BPB dropped from <code>1.2337</code> (pre-SFT) &rarr; <code>0.7452</code> (3m) &rarr; <code>0.7183</code> (6m) &rarr; <code>0.7055</code> (12m) &rarr; <strong><code>0.6976</code></strong> (14m final == best, zero overfitting), while keeping learned dynamic chunking stable at <code>2.59&times; &times; 2.24&times;</code>.</p>
+  </div>
+
+  <h2>7. Emergent Learned 2-Stage Dynamic Chunking</h2>
+  <div class="card">
+    <p>Discovered completely end-to-end from raw UTF-8 bytes with zero hand-crafted tokenization rules (spaces shown as <code>&middot;</code>, newlines as <code>&crarr;</code>):</p>
+    <h3>English Prose &mdash; Stage 1 (19 chunks, 6.32 B/chunk)</h3>
+    <div class="chunk-strip"><span class="chunk" style="background:#1e3a5f" title="&#x27;The quick&#x27;">The·quick</span><span class="chunk" style="background:#3b3b1f" title="&#x27; brown&#x27;">·brown</span><span class="chunk" style="background:#4a2545" title="&#x27; fox&#x27;">·fox</span><span class="chunk" style="background:#1c4a4a" title="&#x27; jumps&#x27;">·jumps</span><span class="chunk" style="background:#5c3317" title="&#x27; over&#x27;">·over</span><span class="chunk" style="background:#2e3650" title="&#x27; the lazy&#x27;">·the·lazy</span><span class="chunk" style="background:#1e3a5f" title="&#x27; dog&#x27;">·dog</span><span class="chunk" style="background:#3b3b1f" title="&#x27;. &#x27;">.·</span><span class="chunk" style="background:#4a2545" title="&#x27;Hierarchical&#x27;">Hierarchical</span><span class="chunk" style="background:#1c4a4a" title="&#x27; networks&#x27;">·networks</span><span class="chunk" style="background:#5c3317" title="&#x27; learn&#x27;">·learn</span><span class="chunk" style="background:#2e3650" title="&#x27; dynamic&#x27;">·dynamic</span><span class="chunk" style="background:#1e3a5f" title="&#x27; chunking&#x27;">·chunking</span><span class="chunk" style="background:#3b3b1f" title="&#x27; directly&#x27;">·directly</span><span class="chunk" style="background:#4a2545" title="&#x27; from&#x27;">·from</span><span class="chunk" style="background:#1c4a4a" title="&#x27; raw&#x27;">·raw</span><span class="chunk" style="background:#5c3317" title="&#x27; UTF-8&#x27;">·UTF-8</span><span class="chunk" style="background:#2e3650" title="&#x27; bytes&#x27;">·bytes</span><span class="chunk" style="background:#1e3a5f" title="&#x27;!&#x27;">!</span></div>
+    <h3>Conversational Prompt &mdash; Stage 1 (14 chunks, 6.07 B/chunk)</h3>
+    <div class="chunk-strip"><span class="chunk" style="background:#1e3a5f" title="&#x27;Hey&#x27;">Hey</span><span class="chunk" style="background:#3b3b1f" title="&#x27;, can&#x27;">,·can</span><span class="chunk" style="background:#4a2545" title="&#x27; you explain&#x27;">·you·explain</span><span class="chunk" style="background:#1c4a4a" title="&#x27; how&#x27;">·how</span><span class="chunk" style="background:#5c3317" title="&#x27; solar&#x27;">·solar</span><span class="chunk" style="background:#2e3650" title="&#x27; panels&#x27;">·panels</span><span class="chunk" style="background:#1e3a5f" title="&#x27; turn&#x27;">·turn</span><span class="chunk" style="background:#3b3b1f" title="&#x27; sunlight&#x27;">·sunlight</span><span class="chunk" style="background:#4a2545" title="&#x27; into&#x27;">·into</span><span class="chunk" style="background:#1c4a4a" title="&#x27; electricity&#x27;">·electricity</span><span class="chunk" style="background:#5c3317" title="&#x27; in&#x27;">·in</span><span class="chunk" style="background:#2e3650" title="&#x27; simple&#x27;">·simple</span><span class="chunk" style="background:#1e3a5f" title="&#x27; terms&#x27;">·terms</span><span class="chunk" style="background:#3b3b1f" title="&#x27;?&#x27;">?</span></div>
+    <h3>Out-of-Domain Python Code (never trained on code!) &mdash; Stage 1 (23 chunks, 4.17 B/chunk)</h3>
+    <div class="chunk-strip"><span class="chunk" style="background:#1e3a5f" title="&#x27;def&#x27;">def</span><span class="chunk" style="background:#3b3b1f" title="&#x27; fibonacci&#x27;">·fibonacci</span><span class="chunk" style="background:#4a2545" title="&#x27;(n&#x27;">(n</span><span class="chunk" style="background:#1c4a4a" title="&#x27;)&#x27;">)</span><span class="chunk" style="background:#5c3317" title="&#x27;:&#x27;">:</span><span class="chunk" style="background:#2e3650" title="&#x27;\n    if&#x27;">↵····if</span><span class="chunk" style="background:#1e3a5f" title="&#x27; n &#x27;">·n·</span><span class="chunk" style="background:#3b3b1f" title="&#x27;&lt;&#x27;">&lt;</span><span class="chunk" style="background:#4a2545" title="&#x27;= 1&#x27;">=·1</span><span class="chunk" style="background:#1c4a4a" title="&#x27;:&#x27;">:</span><span class="chunk" style="background:#5c3317" title="&#x27;\n        return&#x27;">↵········return</span><span class="chunk" style="background:#2e3650" title="&#x27; n&#x27;">·n</span><span class="chunk" style="background:#1e3a5f" title="&#x27;\n    return&#x27;">↵····return</span><span class="chunk" style="background:#3b3b1f" title="&#x27; fibonacci&#x27;">·fibonacci</span><span class="chunk" style="background:#4a2545" title="&#x27;(n&#x27;">(n</span><span class="chunk" style="background:#1c4a4a" title="&#x27; &#x27;">·</span><span class="chunk" style="background:#5c3317" title="&#x27;- 1&#x27;">-·1</span><span class="chunk" style="background:#2e3650" title="&#x27;) &#x27;">)·</span><span class="chunk" style="background:#1e3a5f" title="&#x27;+ fibonacci&#x27;">+·fibonacci</span><span class="chunk" style="background:#3b3b1f" title="&#x27;(n&#x27;">(n</span><span class="chunk" style="background:#4a2545" title="&#x27; &#x27;">·</span><span class="chunk" style="background:#1c4a4a" title="&#x27;- 2&#x27;">-·2</span><span class="chunk" style="background:#5c3317" title="&#x27;)&#x27;">)</span></div>
+    <p style="font-size:0.88rem;color:var(--muted);margin-top:8px;">Notice how Stage 1 spontaneously groups multi-space indentation with keywords (<code>
+    if</code>, <code>
+        return</code>) and repeated identifiers (<code>fibonacci</code>), reproducing the emergent code-chunking behavior highlighted in Cartesia's blog.</p>
+  </div>
+
+  <h2>8. Sample Outputs from the 1.7-Hour Model</h2>
+  <div class="card">
+    <div class="chat-turn"><span class="chat-u">User:</span> Thanks for chatting with me!<br/><span class="chat-a">H-Net:</span> You're welcome. I hope you and your family have a great day!</div>
+    <div class="chat-turn"><span class="chat-u">User:</span> Can you give me three quick tips for staying focused while studying?<br/><span class="chat-a">H-Net:</span> One of the most effective ways to study is to practice mindfulness techniques, such as deep breathing exercises. These techniques can help you focus more on your breath, relax your mind, and reduce stress...</div>
+    <div class="chat-turn"><span class="chat-u">User:</span> Write a short two-sentence story about a cat.<br/><span class="chat-a">H-Net:</span> The cat is famous for her ability to defend herself against the powerful strangers of the deer. She is also known for her innovative approach to make sure the strangers are not burned. The cat is also known for her powerful strength and commitment to stay happy.</div>
+    <p style="font-size:0.88rem;color:var(--muted);">Grammatical English, clean turn termination (<code>IM_END</code>), and conversational structure all emerged from raw bytes in 1.7h. As expected for 89M params on ~433M token-equivalents (~4.9 tok/param), factual precision and multi-turn reasoning are still shallow and will improve sharply with scale &amp; training horizon.</p>
+  </div>
+
+  <h2>9. V2 Hill-Climbing Sprint (43 Controlled Experiments &amp; 5-Min Confirmation)</h2>
+  <div class="card">
+    <p>After the initial 1.7-hour proof-of-concept run, we built a deterministic benchmarking harness (<code>scripts/bench_harness.py</code>, identical seed &amp; 2.1M-byte held-out val set, all 43 runs logged to <code>runs/hillclimb/experiments.jsonl</code>) to test systems optimizations, precision upgrades, 2025&ndash;2026 architectures (Qwen Gated Attention, Kimi Block/Full AttnRes, ResFormer Value Residuals, ReLU&sup2;, H-Net &sect;3.3 Hybrid Main, Blackwell FP8), compression ratios, and optimizer schedules &mdash; keeping <strong>only verified winners with zero quality sacrifice</strong>.</p>
+
+    <h3>5-Minute Head-to-Head Confirmation (Identical 88.97M Params &amp; 131 KB/step Batch)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Run</th>
+          <th>Target Ratios</th>
+          <th>Stage-1 SWA</th>
+          <th>FP32 Master</th>
+          <th class="num">PE Steps</th>
+          <th class="num">Throughput (avg / late)</th>
+          <th class="num">mid@100M</th>
+          <th class="num">5-Min Val BPB</th>
+          <th class="num">Delta vs C00</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><code>E00</code> (pre-sprint 90s ref)</td><td><code>[3.0, 2.5]</code></td><td>512</td><td>No</td><td class="num">5</td><td class="num">483.4 / 503.3 KB/s</td><td class="num">&mdash;</td><td class="num">&mdash;</td><td class="num">Original code</td></tr>
+        <tr><td><code>C00_baseline_cfg_5min</code></td><td><code>[3.0, 2.5]</code></td><td>512</td><td>No</td><td class="num">5</td><td class="num">530.3 / 530.5 KB/s</td><td class="num">1.6830</td><td class="num">1.5504</td><td class="num">baseline</td></tr>
+        <tr class="fail"><td><code>C05_40_20_ns4_global_bf16</code></td><td><code>[4.0, 2.0]</code></td><td>Global (-1)</td><td>No</td><td class="num">4</td><td class="num">584.4 / 593.2 KB/s</td><td class="num">1.7024</td><td class="num">1.5726</td><td class="num">+0.0222</td></tr>
+        <tr><td><code>C04_v2_30_25_ns5_5min</code></td><td><code>[3.0, 2.5]</code></td><td>Global (-1)</td><td>Yes</td><td class="num">5</td><td class="num">520.2 / 544.4 KB/s</td><td class="num">1.6996</td><td class="num">1.5556</td><td class="num">+0.0052</td></tr>
+        <tr><td><code>C03_v2_30_25_ns4_5min</code></td><td><code>[3.0, 2.5]</code></td><td>Global (-1)</td><td>Yes</td><td class="num">4</td><td class="num">528.2 / 527.1 KB/s</td><td class="num">1.7019</td><td class="num">1.5493</td><td class="num">&minus;0.0011</td></tr>
+        <tr><td><code>C02_v2_champion_5min</code> (B40 ga1)</td><td><code>[4.0, 2.0]</code></td><td>Global (-1)</td><td>Yes</td><td class="num">4</td><td class="num">559.4 / 569.6 KB/s</td><td class="num">1.7039</td><td class="num">1.5486</td><td class="num">&minus;0.0018</td></tr>
+        <tr><td><code>C06_v2_30_25_swa512_fp32_ns4</code></td><td><code>[3.0, 2.5]</code></td><td>512</td><td>Yes</td><td class="num">4</td><td class="num">528.4 / 529.5 KB/s</td><td class="num">1.6986</td><td class="num">1.5410</td><td class="num">&minus;0.0094</td></tr>
+        <tr><td><code>C01_v2_same_bs_5min</code></td><td><code>[4.0, 2.0]</code></td><td>Global (-1)</td><td>Yes</td><td class="num">4</td><td class="num">580.0 / 593.4 KB/s</td><td class="num">1.7051</td><td class="num">1.5365</td><td class="num">&minus;0.0139</td></tr>
+        <tr class="win"><td><code>C07_v2_40_20_swa256_fp32_ns4</code></td><td><code>[4.0, 2.0]</code></td><td><strong>256</strong></td><td><strong>Yes</strong></td><td class="num"><strong>4</strong></td><td class="num"><strong>573.0 / 580.6 KB/s</strong></td><td class="num"><strong>1.6960</strong></td><td class="num"><strong>1.5205</strong></td><td class="num"><strong>&minus;0.0299 BPB (+15.4% vs E00)</strong></td></tr>
+      </tbody>
+    </table>
+
+    <h3>Selected 90-Second Screening Ledger (Winners vs. Rejected Ideas)</h3>
+    <table>
+      <thead>
+        <tr><th>Exp</th><th>Idea Tested</th><th class="num">Late KB/s</th><th class="num">mid@25M</th><th class="num">Val BPB</th><th>Decision &amp; Key Takeaway</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>E00</code></td><td>Pre-sprint baseline (88.97M)</td><td class="num">503.3</td><td class="num">1.9117</td><td class="num">1.7718</td><td><span class="badge b-info">Baseline</span></td></tr>
+        <tr class="win"><td><code>E01a</code></td><td>Zero-copy strided conv1d + gated RMSNorm + BF16 <code>grad_pre</code> + compiled FP16 PE</td><td class="num">535.5</td><td class="num">1.9103</td><td class="num">1.7726</td><td><span class="badge b-good">KEEP</span> +6.4% steady speed, &minus;0.8 GB VRAM, <code>causal_conv1d_bwd</code> 0.76&rarr;0.41 ms</td></tr>
+        <tr class="win"><td><code>E03a</code></td><td>FP32 shadow master weights in <code>HybridNorMuonAdamW</code></td><td class="num">557.4</td><td class="num">1.9104</td><td class="num">1.7472</td><td><span class="badge b-good">KEEP</span> &minus;0.0155 BPB (90s) &amp; <strong>&minus;0.0361 BPB (5m)</strong>, eliminates BF16 cooldown stall (+0.3G VRAM)</td></tr>
+        <tr><td><code>E03b</code></td><td>Unbiased BF16 stochastic rounding (0 extra VRAM)</td><td class="num">560.2</td><td class="num">1.9084</td><td class="num">1.7503</td><td><span class="badge b-warn">Backup</span> Strong runner-up, slightly behind <code>fp32_master</code></td></tr>
+        <tr class="win"><td><code>E10a</code></td><td>Cartesia <code>[4.0, 2.0]</code> target compression ratios</td><td class="num">595.9</td><td class="num">1.9095</td><td class="num">1.7447</td><td><span class="badge b-good">KEEP</span> Stage 1 25% shorter (+9&ndash;10% speed) + cleaner Stage-1 SWA=256 synergy</td></tr>
+        <tr class="win"><td><code>E11a</code></td><td>4-step FP16 Polar Express (<code>ns_steps=4</code>)</td><td class="num">591.5</td><td class="num">1.9037</td><td class="num">1.7413</td><td><span class="badge b-good">KEEP</span> 20% fewer Muon GEMMs &amp; softer spectral conditioning beats 5-step at 90s and 5m</td></tr>
+        <tr class="fail"><td><code>E02</code></td><td>BOS-aligned document packing</td><td class="num">573.3</td><td class="num">1.9170</td><td class="num">1.7706</td><td><span class="badge b-bad">Reject</span> Hurt random-offset val by +0.0079 BPB (distribution mismatch)</td></tr>
+        <tr class="fail"><td><code>E04 / S02</code></td><td>Custom dynamic <code>torch._scaled_mm</code> FP8Linear (89M &amp; 314M)</td><td class="num">466.2 / 107.7</td><td class="num">1.9066</td><td class="num">1.8165</td><td><span class="badge b-bad">Reject</span> 1.79&times; faster on static <code>10240&times;1024&times;4096</code> GEMM, but dynamic H-Net chunk padding stalls end-to-end</td></tr>
+        <tr class="fail"><td><code>E06a / E06b</code></td><td>Qwen NeurIPS 2025 Gated Attention (head / element)</td><td class="num">537.4 / 522.6</td><td class="num">1.9170</td><td class="num">1.7713</td><td><span class="badge b-bad">Reject</span> Sigmoid(0)=0.5 attenuates early attention &amp; costs ~4&ndash;6% speed</td></tr>
+        <tr><td><code>E07c / E07d</code></td><td>Kimi 2026 Boundary-Fused Block AttnRes (4&times;3 / 6&times;2)</td><td class="num">549.5 / 542.7</td><td class="num">1.9058</td><td class="num">1.7535</td><td><span class="badge b-warn">Optional</span> Real equal-byte win (<code>1.9058</code>), trailed pure <code>T12</code> on wall-clock when stacked (<code>E12b</code>)</td></tr>
+        <tr class="fail"><td><code>E08a / E08b</code></td><td>ResFormer Value Residual / Param-matched ReLU&sup2; MLP</td><td class="num">531.1 / 544.5</td><td class="num">1.9137 / 1.9115</td><td class="num">1.7656 / 1.7597</td><td><span class="badge b-bad">Reject</span> SwiGLU + standard V beat both on speed and BPB</td></tr>
+        <tr><td><code>E09 / E12a</code></td><td>H-Net &sect;3.3 3:1 Mamba-2/Transformer Hybrid Main (88.4M)</td><td class="num">533.3 / 566.4</td><td class="num">1.9050</td><td class="num">1.7377</td><td><span class="badge b-warn">Optional</span> Strong equal-byte efficiency &amp; &minus;1.9 GB VRAM; pure <code>T12</code> still faster on L=2048</td></tr>
+        <tr class="fail"><td><code>E11d</code></td><td>Logit softcap (30.0) + Z-loss (1e-4)</td><td class="num">589.1</td><td class="num">1.9116</td><td class="num">1.7503</td><td><span class="badge b-bad">Reject</span> Slight overhead + +0.0056 BPB worse</td></tr>
+        <tr><td><code>S01</code></td><td><strong>Colab H100 Target: 313.7M BF16 (<code>hnet_2stage_300m_colab.json</code>)</strong></td><td class="num"><strong>264.8</strong></td><td class="num">&mdash;</td><td class="num">2.0157 (45s)</td><td><span class="badge b-good">Ready</span> Fits in 23.2 GB VRAM on RTX 5090; ~450&ndash;550 KB/s est. on 80 GB H100</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>10. Wave 2 (V3 Systems &amp; Kernel Sprint): Another &minus;20% Wall-Clock With Zero Intelligence Loss</h2>
+  <div class="card">
+    <p>Building on Wave-1 Champion <code>C07</code> (<code>573.0 / 580.6 KB/s</code>, 5-min <code>val_bpb = 1.5205</code>), Wave 2 added <strong>16 more controlled experiments</strong> (59 total in <code>runs/hillclimb/experiments.jsonl</code>) targeting pure kernel, compiler, and optimizer bottlenecks on the RTX 5090. Every kept optimization is <strong>100% zero-math-change</strong> (preserving <code>d_state=64</code> and exact <code>mid@100M</code> parity), cutting wall-clock time by another <strong>&minus;19.7% to &minus;21.5%</strong> over <code>C07</code> (<strong>&minus;31.6% to &minus;31.9%</strong> vs original pre-sprint <code>E00</code>, <strong>5.0&ndash;5.2&times;</strong> vs R0) while dropping 5-min <code>val_bpb</code> by another <strong>&minus;0.0467 BPB</strong> (<code>1.5205 &rarr; 1.4738</code>) and saving <strong>1.1 GB VRAM</strong>.</p>
+
+    <h3>5-Minute Head-to-Head Confirmation &amp; 313.7M Colab Scaling (Wave 1 vs Wave 2)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Run</th>
+          <th>Stack &amp; Key Changes</th>
+          <th class="num">Steps</th>
+          <th class="num">Throughput (avg / late)</th>
+          <th class="num">Wall-Clock vs C07</th>
+          <th class="num">mid@100M</th>
+          <th class="num">Val BPB</th>
+          <th class="num">VRAM</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><code>E00</code> (pre-sprint 90s ref)</td><td>Original V1 code (<code>[3.0,2.5]</code>, SWA 512, BF16, <code>ns=5</code>)</td><td class="num">333 (90s)</td><td class="num">483.4 / 503.3 KB/s</td><td class="num">baseline (+15.4% slower)</td><td class="num">&mdash;</td><td class="num">&mdash;</td><td class="num">21.3G</td></tr>
+        <tr><td><code>C00_baseline_cfg_5min</code></td><td>V1 config + Wave-1 conv1d/FP16-PE kernels</td><td class="num">1,214</td><td class="num">530.3 / 530.5 KB/s</td><td class="num">+9.4% slower</td><td class="num">1.6830</td><td class="num">1.5504</td><td class="num">20.6G</td></tr>
+        <tr><td><code>C07_v2_40_20_swa256_fp32_ns4</code></td><td><strong>Wave-1 Champion</strong> (<code>[4.0,2.0]</code>, SWA 256, FP32 master, <code>ns=4</code>)</td><td class="num">1,312</td><td class="num">573.0 / 580.6 KB/s</td><td class="num">0.0% (Wave-1 ref)</td><td class="num">1.6960</td><td class="num">1.5205</td><td class="num">20.9G</td></tr>
+        <tr><td><code>C08_v3_zero_loss_5min</code></td><td>V3 stack (Varlen FA2+SWA + cached SSD + compile all 30 blocks/router/res/CE + zero-copy NorMuon)</td><td class="num">1,578</td><td class="num">689.3 / 694.0 KB/s</td><td class="num">&minus;16.9% avg / &minus;16.3% late</td><td class="num"><strong>1.6927</strong></td><td class="num"><strong>1.4685</strong></td><td class="num">19.5G</td></tr>
+        <tr class="fail"><td><code>C09_v3_s0_dstate32_5min</code></td><td><code>C08</code> + Stage-0 SSM <code>d_state=32</code> (rejected: +0.0148 BPB cooldown cost!)</td><td class="num">1,598</td><td class="num">698.0 / 714.5 KB/s</td><td class="num">&minus;17.9% avg / &minus;18.7% late</td><td class="num">1.6940</td><td class="num">1.4833</td><td class="num">19.3G</td></tr>
+        <tr class="win"><td><code>C10_v3_final_5min</code></td><td><strong>Wave-2 V3 Champion:</strong> <code>C08</code> + Triton Symmetric PE + Algebra-Fused NorMuon + 3-Stream Opt + Zero-Cat SSD (<strong>0 math change!</strong>)</td><td class="num"><strong>1,619</strong></td><td class="num"><strong>707.2 / 722.6 KB/s</strong><br/><span style="font-size:0.78rem;color:#86efac">(739.5 KB/s warm steady)</span></td><td class="num"><strong>&minus;19.0% avg / &minus;19.7% late</strong><br/><span style="font-size:0.78rem;color:#86efac">(&minus;21.5% steady; &minus;31.9% vs E00)</span></td><td class="num"><strong>1.6937</strong></td><td class="num"><strong>1.4738</strong></td><td class="num"><strong>19.8G</strong></td></tr>
+        <tr><td><code>S01_312m_colab_bf16</code> (45s)</td><td>313.7M Colab target (Wave-1 stack, <code>B=16 ga=4</code>)</td><td class="num">73</td><td class="num">212.3 / 264.8 KB/s</td><td class="num">Wave-1 314M ref</td><td class="num">&mdash;</td><td class="num">2.0157</td><td class="num">23.2G</td></tr>
+        <tr class="win"><td><code>S04_312m_colab_v3_final</code> (45s)</td><td><strong>313.7M Colab target (Full V3 Champion, <code>d_state=64</code>, 0 math change)</strong></td><td class="num"><strong>95</strong></td><td class="num"><strong>274.5 / 319.0 KB/s</strong></td><td class="num"><strong>&minus;22.7% avg / &minus;17.0% late</strong></td><td class="num">&mdash;</td><td class="num"><strong>1.9530</strong></td><td class="num"><strong>21.0G</strong></td></tr>
+      </tbody>
+    </table>
+
+    <h3>Wave 2 Step-by-Step Ledger (What Was Tried, Kept &amp; Rejected)</h3>
+    <table>
+      <thead>
+        <tr><th>Exp</th><th>What Was Tried</th><th class="num">Late KB/s</th><th class="num">mid@25M</th><th class="num">90s Val BPB</th><th>Decision &amp; Exact Finding</th></tr>
+      </thead>
+      <tbody>
+        <tr class="win"><td><code>W01</code></td><td>Native Zero-Scatter Varlen FlashAttention-2 with Native SWA=256 (<code>wiimii::varlen_flash_attn_fwd/bwd</code>)</td><td class="num">620.7</td><td class="num">1.9142</td><td class="num">1.7482</td><td><span class="badge b-good">KEEP</span> <strong>9.57&times; faster</strong> Stage-1 SWA &amp; <strong>6.69&times; faster</strong> Main global; &minus;2.0 GB VRAM, +6.9% speed</td></tr>
+        <tr class="win"><td><code>W02</code></td><td>Zero-Recompute Mamba-2 SSD Backward (caches <code>dt_out, dA_cumsum, CB, states_fp32</code>)</td><td class="num">623.4</td><td class="num">1.9149</td><td class="num">1.7322</td><td><span class="badge b-good">KEEP</span> Eliminates 4 recompute kernels &times; 32 calls/step; <code>0.00e+00</code> error on <code>dx/ddt/dB/dC/dD</code></td></tr>
+        <tr class="win"><td><code>W03</code></td><td>Compile ALL 30 Blocks (16 Mamba-2 + 14 Transformer via <code>custom_op</code> SSD &amp; gated RMSNorm)</td><td class="num">661.9</td><td class="num">1.9149</td><td class="num">1.7248</td><td><span class="badge b-good">KEEP</span> Fuses RMSNorm, projections, residuals across all Mamba-2 layers (+6.2% speed, <code>frames=14</code>)</td></tr>
+        <tr class="win"><td><code>W04</code></td><td>Zero-Copy Contiguous-Bucket Compiled NorMuon + Compiled <code>Isotropic.rmsnorm</code> &amp; <code>CrossEntropy</code></td><td class="num">679.6</td><td class="num">1.9082</td><td class="num">1.7274</td><td><span class="badge b-good">KEEP</span> Packs Muon state into contiguous 3D views (100% <code>--resume</code> compat); CE 5.2&times; faster; <code>opt</code> 17.6&rarr;13.5 ms</td></tr>
+        <tr class="win"><td><code>W06a</code></td><td>Compiled <code>RoutingModule</code> (5.66&times; faster) + Compiled <code>residual_proj+STE</code> (1.88&times; faster) + <code>ChunkLayer</code> <code>int32</code> fix</td><td class="num">705.0*</td><td class="num">1.9154</td><td class="num">1.4685 (5m)</td><td><span class="badge b-good">KEEP</span> Confirmed in <code>C08</code> (5m): <code>694.0 KB/s</code> late (<code>705.0</code> warm steady), <code>1.4685</code> val BPB!</td></tr>
+        <tr class="win"><td><code>W07 + W08</code></td><td><strong>Triton Symmetric Polar Express</strong> (<code>XX^T</code> + <code>bA+cAA</code> + <code>aX+BX</code>, 2.0&ndash;2.84&times; vs cuBLAS) + <strong>Algebra-Fused NorMuon</strong> + <strong>3-Stream Opt</strong> + <strong>Zero-Cat <code>dxBC</code> SSD</strong> + <strong>Zero-Einops</strong></td><td class="num"><strong>739.5*</strong></td><td class="num"><strong>1.6937 (100M)</strong></td><td class="num"><strong>1.4738 (5m)</strong></td><td><span class="badge b-good">KEEP (Champion)</span> <code>opt.step()</code> slashed <strong>13.68&rarr;6.48 ms (2.11&times;)</strong>, step <strong>225.8&rarr;177.2 ms (&minus;21.5% wall-clock!)</strong>, <code>&lt;1.6e-4</code> exact parity!</td></tr>
+        <tr class="fail"><td><code>W05a / C09</code></td><td>Stage-0 SSM <code>d_state=32</code> (keeping Stage-1 64)</td><td class="num">714.5 (5m)</td><td class="num">1.6940 (100M)</td><td class="num">1.4833 (5m)</td><td><span class="badge b-bad">Reject</span> Looked good at 90s (<code>1.7223</code>) but lost <strong>+0.0148 BPB</strong> at 5-min cooldown vs <code>C08</code> for only +1.3% avg speed!</td></tr>
+        <tr class="fail"><td><code>W05b / W05c</code></td><td>Stage-0 depth reduction (<code>m3</code> / <code>m2</code> + <code>T13</code> Main)</td><td class="num">741.5 / 825.7</td><td class="num">1.9286 / 1.9646</td><td class="num">1.7231 / 1.7404</td><td><span class="badge b-bad">Reject</span> Stage-0 byte-level depth is critical: hurt equal-byte <code>mid@25M</code> by +0.020 / +0.056 BPB</td></tr>
+        <tr class="fail"><td><code>W06c</code></td><td>Stage-0 &amp; Stage-1 SSM <code>d_state=32</code></td><td class="num">726.6</td><td class="num">1.9245</td><td class="num">1.7136</td><td><span class="badge b-bad">Reject</span> Degraded equal-byte <code>mid@25M</code> (+0.016 BPB)</td></tr>
+        <tr class="fail"><td><code>W06d</code></td><td>3-step FP16 Polar Express (<code>ns_steps=3</code>)</td><td class="num">731.0</td><td class="num">1.9194</td><td class="num">1.7342</td><td><span class="badge b-bad">Reject</span> No steady speed gain over 4-step (<code>180.4</code> vs <code>180.25 ms</code>) and weaker conditioning</td></tr>
+        <tr class="fail"><td>Micro-bench</td><td>Single-pass halo Triton <code>causal_conv1d_silu_bwd</code></td><td class="num">&mdash;</td><td class="num">&mdash;</td><td class="num">&mdash;</td><td><span class="badge b-bad">Reject</span> Recomputing <code>pre</code> 4&times; was <code>0.444 ms</code> vs existing 3-pass strided BF16 <code>0.414 ms</code> (0.93&times;)</td></tr>
+        <tr class="fail"><td>Micro-bench</td><td>Pure FP16 model weights / Mamba <code>chunk_size=512</code> / <code>headdim=128</code></td><td class="num">&mdash;</td><td class="num">&mdash;</td><td class="num">&mdash;</td><td><span class="badge b-bad">Reject</span> RTX 5090 <code>aten::mm</code> BF16==FP16 (1.00&times;); <code>Q=512</code> was 1.63&times; slower (<code>2.56</code> vs <code>1.58 ms</code>); <code>headdim=128</code> tied <code>64</code></td></tr>
+        <tr class="fail"><td>Analysis</td><td>Rewriting training / benchmark harness in Rust</td><td class="num">&mdash;</td><td class="num">&mdash;</td><td class="num">&mdash;</td><td><span class="badge b-bad">Skip (Training)</span> Data loader is <code>0.22 ms/step</code> (0.1%); 95%+ is GPU kernels (cuBLAS/FA2/Triton/Inductor) where Rust ML crates are 3&ndash;10&times; slower</td></tr>
+      </tbody>
+    </table>
+    <p style="font-size:0.84rem;color:var(--muted);">*Warm steady-state throughput measured after dynamic chunking &amp; Inductor cache stabilize (<code>C10</code> 5-min average = <code>707.2 KB/s</code>, late half = <code>722.6 KB/s</code>, warm 20-step steady-state = <code>739.5 KB/s</code> = <code>177.24 ms/step</code>).</p>
+
+  <h2>11. Wave 3 &amp; 4 Overnight Optimization Sprint (V4): Blackwell MXFP8, DeepSeek Engram, Zero-Cat Systems &amp; Multi-Horizon Discovery</h2>
+  <div class="card">
+    <p>Building on Wave-2 V3 Champion <code>C10</code> (<code>707.2 / 722.6 KB/s</code>, 5-min <code>val_bpb = 1.4738</code>), we ran <strong>81 additional controlled experiments</strong> (bringing the full ledger in <code>runs/hillclimb/experiments.jsonl</code> to <strong>140 logged runs</strong>) spanning schedule &amp; optimizer SOTA, Modded-NanoGPT / DeepSeek / Engram / mHC / GQA architectures, custom Blackwell <code>sm_120</code> MXFP8 &amp; Triton kernels, direct time-to-target wall-clock proofs, 313.7M Colab scaling, and a <strong>15-minute long-horizon durability showdown</strong>.</p>
+
+    <h3>Crucial Multi-Horizon Discovery (Why We Tested at 90s, 3m, 5m, AND 15m!)</h3>
+    <ul>
+      <li><strong>Zero-Math-Change Pure-BF16 V4 Stack (<code>L04</code> / <code>C18</code> &mdash; Long-Horizon Champion):</strong> Combines 1-pass register-shift-register Triton <code>causal_conv1d_silu</code> (<code>shift4</code>, FP32 registers, 1.65&times; kernel speedup), zero-cat <code>_Split3LinearFn</code> for Mamba-2 <code>in_proj</code> backward (<code>&minus;4.0 ms/step</code>, eliminates 2.43 GB/step HBM copy), bit-exact segment-parallel Stage-0 Mamba-2 SSD (<code>n_segments=32</code>, <code>0.00e+00</code> parity, <code>&minus;2.8 ms/step</code>), fused zero-sync <code>max_grad_norm</code> clipping inside 3-stream Triton Symmetric PE NorMuon (<code>&minus;1.5 ms/step</code>), <code>AsyncBatchPrefetcher</code> (pinned memory + dedicated CUDA copy stream, <code>&minus;1.0 ms/step</code>), <code>expandable_segments:True</code>, and <code>1&minus;&radic;t</code> WSD cooldown to <code>0.0</code>. Reaches <strong><code>741.8 / 746.3 KB/s</code></strong> (+4.9% over pre-Wave-3 <code>C10</code>, +48.3% over V1 <code>E00</code>) and sets the <strong>new 15-minute record <code>val_bpb = 1.2265</code></strong> (beating <code>L01</code> <code>1.2277</code> while leading by <code>&minus;0.041 BPB</code> at 12m and <code>&minus;0.030 BPB</code> at 13.5m) with <strong>zero quantization floor and zero intelligence sacrifice</strong>.</li>
+      <li><strong>Blackwell Native <code>MXFP8</code> (<code>BlockWise1x32</code>, <code>SWIZZLE_32_4_4</code>) + Fused <code>MXFP8SwiGLU</code> (<code>C16</code> / <code>T01b</code> / <code>S05b</code> &mdash; Short/Medium-Horizon Speed Champion):</strong> Our 64&times;128 single-pass dual-quant Triton kernel + fused SwiGLU fwd/bwd accelerates Main SwiGLU <strong>1.63&times;</strong> (89M) and <strong>1.96&times;</strong> (314M), jumping 89M throughput to <strong><code>813.6 / 833.6 KB/s</code></strong> (+15.0% avg vs <code>C10</code>, <code>&minus;1.1 GB</code> VRAM) and 313.7M to <strong><code>377.4 KB/s</code> late</strong> (+18.3% vs <code>S04</code>, <strong>+52.0% avg / +42.5% late vs Wave-1 <code>S01</code>!</strong>). At 5 minutes, <code>C16</code> hits <strong><code>1.4463</code> BPB</strong> (&minus;0.0275 vs <code>C10</code>) and <code>T01b</code> beats <code>C10</code>'s 300s <code>1.4738</code> in just <strong><code>255s</code> (<code>1.4610</code>, &minus;16.3% wall-clock!)</strong>. <em>However, our 15-minute durability check (<code>L02</code>) caught an RTN quantization floor past 300 MB</em> (<code>1.2554</code> vs <code>1.2265</code>): varying-scale diagnostics revealed 3.77% per-linear RTN <code>e4m3</code> error compounds across fused SwiGLU backward to <strong>11.5% gradient error</strong> (matching NVIDIA arXiv:2506.08027's finding that deep MXFP8 convergence requires stochastic-rounding backward / E5M2 gradients). Kept opt-in (<code>--mxfp8-main</code> / <code>--mxfp8-all</code>), NOT forced as default for multi-hour runs!</li>
+      <li><strong>DeepSeek Engram / Meta BLT Causal 2+3+4-Byte Hash Tables (<code>C15</code> / <code>T02b</code> / <code>L05</code>):</strong> Adding O(1) sparse 2+3+4-byte hash embeddings (<code>V=32768, d=256</code>, <code>7&times;</code> sparse LR, 0% extra FLOPs) + <code>prog_ga=0.25</code> smashed the 5-minute record to <strong><code>1.3951</code> BPB</strong> (<strong>&minus;0.0787 BPB</strong> below <code>C10</code>, <code>mid@100M = 1.6054</code>, only <code>16.9 GB</code> VRAM) and matched <code>C10</code>'s 300s <code>1.4738</code> in <strong>~223s (&minus;25.7% wall-clock!)</strong>. At 15 minutes (<code>L05</code>), the unregularized (<code>wd=0.0</code>) 25.1M lookup table at <code>7&times;</code> LR dominated through 5 minutes (&minus;0.072 BPB at 90s) then saturated/shortcut-overfit past 300 MB (<code>1.2570</code> vs <code>1.2265</code>). Kept as opt-in config <code>configs/hnet_2stage_85m_v4_engram.json</code> for fast prototyping while noting weight-decayed/dropout-regularized Engram in our backlog.</li>
+    </ul>
+
+    <h3>5-Minute, Direct Time-to-Target, 15-Minute Durability &amp; 313.7M Scaling Confirmations</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Run</th>
+          <th>Horizon</th>
+          <th>Stack &amp; Key Changes</th>
+          <th class="num">Throughput (avg / late)</th>
+          <th class="num">Mid BPB</th>
+          <th class="num">Final Val BPB</th>
+          <th class="num">VRAM</th>
+          <th>Key Finding</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><code>C10_v3_final_5min</code></td><td>5 min</td><td>Wave-2 V3 BF16 Champion (cosine 0.05)</td><td class="num">707.2 / 722.6 KB/s</td><td class="num">1.6937 (100M)</td><td class="num">1.4738</td><td class="num">19.8G</td><td>Wave-2 5-min baseline</td></tr>
+        <tr><td><code>C18_v4_bf16_pure89m_5min</code></td><td>5 min</td><td>Pure-BF16 V4 (<code>Split3+shift4+segSSD+fusedClip+async+1&minus;&radic;t</code>)</td><td class="num">741.8 / 746.3 KB/s</td><td class="num">1.7040 (100M)</td><td class="num">1.4849</td><td class="num">19.8G</td><td>+4.9% pure-BF16 speed vs pre-W3 C10</td></tr>
+        <tr class="win"><td><code>C16_v4_pure89m_noGA_5min</code></td><td>5 min</td><td>Exact 88.97M + Blackwell <strong>MXFP8-all + FusedSwiGLU</strong> + V4</td><td class="num"><strong>813.6 / 822.3 KB/s</strong></td><td class="num">1.7019 (100M)</td><td class="num"><strong>1.4463</strong></td><td class="num"><strong>18.7G</strong></td><td><strong>&minus;0.0275 BPB &amp; +15.0% speed</strong> vs C10!</td></tr>
+        <tr class="win"><td><code>T01b_time_to_c10_pure89m_255s</code></td><td><strong>255s</strong></td><td>Exact 88.97M <code>C16</code> budgeted for 255s (&minus;15% time)</td><td class="num">812.4 / 820.6 KB/s</td><td class="num">1.6993 (100M)</td><td class="num"><strong>1.4610</strong></td><td class="num">18.7G</td><td><strong>Beats C10 300s (1.4738) in 255s (~251s / &minus;16.3%!)</strong></td></tr>
+        <tr class="win"><td><code>C15_v4_engram32k_clean_5min</code></td><td>5 min</td><td><code>C16</code> + <strong>DeepSeek Engram 2+3+4-byte 32K (7&times; LR)</strong> + <code>prog_ga=0.25</code></td><td class="num">775.9 / 796.0 KB/s</td><td class="num"><strong>1.6054 (100M)</strong></td><td class="num"><strong>1.3951</strong></td><td class="num"><strong>16.9G</strong></td><td><strong>&minus;0.0787 BPB vs C10!</strong> Breaks 1.40 BPB in 5m!</td></tr>
+        <tr><td><code>T02b_time_to_c10_engram_215s</code></td><td><strong>215s</strong></td><td><code>C15</code> budgeted for 215s (&minus;28.3% time)</td><td class="num">777.2 / 802.6 KB/s</td><td class="num">1.6263 (100M)</td><td class="num">1.4844</td><td class="num">16.2G</td><td>Matches C10 300s in <strong>~223s (&minus;25.7% time!)</strong></td></tr>
+        <tr><td><code>C19_v4_mxfp8_bf16cd_5min</code></td><td>5 min</td><td>MXFP8-all 75% &rarr; exact BF16 final 25% cooldown</td><td class="num">784.4 / 770.9 KB/s</td><td class="num">1.7024 (100M)</td><td class="num">1.4774</td><td class="num">18.7G</td><td>Mid-run precision switch hurt cooldown vs C16</td></tr>
+        <tr><td><code>L01_c10_v3_15min</code></td><td><strong>15 min</strong></td><td>C10 BF16 baseline (cosine 0.05; inherits Split3+shift4)</td><td class="num">703.1 / 695.5 KB/s</td><td class="num">1.4317 (300M)</td><td class="num">1.2277</td><td class="num">19.8G</td><td>15-min reference (633 MB)</td></tr>
+        <tr class="win"><td><code>L04_v4_bf16_pure89m_15min</code></td><td><strong>15 min</strong></td><td><strong>15-Min Champion:</strong> Exact 88.97M <strong>Pure-BF16 V4</strong> + <code>1&minus;&radic;t</code> to <code>0.0</code></td><td class="num"><strong>716.6 / 708.3 KB/s</strong></td><td class="num">1.4434 (300M)</td><td class="num"><strong>1.2265</strong></td><td class="num"><strong>19.8G</strong></td><td><strong>NEW 15-min record!</strong> Zero quantization floor (&minus;0.041 at 12m!)</td></tr>
+        <tr class="fail"><td><code>L02_v4_pure89m_15min</code></td><td>15 min</td><td>88.97M RTN MXFP8-all (714 MB processed!)</td><td class="num">793.2 / 781.5 KB/s</td><td class="num">1.4949 (300M)</td><td class="num">1.2554</td><td class="num">18.7G</td><td>Caught RTN SwiGLU 11.5% bwd floor past 300 MB</td></tr>
+        <tr class="fail"><td><code>L03 / L05</code> (Engram 15m)</td><td>15 min</td><td>Engram 32K (7&times; LR, <code>wd=0</code>) MXFP8 / BF16</td><td class="num">778.4 / 712.1 KB/s</td><td class="num">1.4419 / 1.4529</td><td class="num">1.2610 / 1.2570</td><td class="num">16.2 / 17.1G</td><td>Dominated 0&ndash;5m, shortcut-overfit past 300 MB</td></tr>
+        <tr><td><code>S04_312m_colab_v3_final</code></td><td>45s</td><td>313.7M Colab Wave-2 V3 BF16 (<code>B=16 ga=4</code>)</td><td class="num">274.5 / 319.0 KB/s</td><td class="num">&mdash;</td><td class="num">1.9530</td><td class="num">21.0G</td><td>Wave-2 314M baseline</td></tr>
+        <tr class="win"><td><code>S05b_312m_colab_v4_warm</code></td><td>45s</td><td><strong>313.7M Colab + Blackwell MXFP8-all + FusedSwiGLU + V4</strong></td><td class="num"><strong>322.6 / 377.4 KB/s</strong></td><td class="num">&mdash;</td><td class="num">1.9569</td><td class="num"><strong>20.3G</strong></td><td><strong>+18.3% late vs S04 (+52% avg vs S01!)</strong>, &minus;0.7G VRAM</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Wave 3 &amp; 4 Screening Ledger (What Was Tried, Kept, Horizon-Gated &amp; Rejected)</h3>
+    <table>
+      <thead>
+        <tr><th>Exp(s)</th><th>Idea Tested</th><th class="num">Late KB/s</th><th class="num">Mid BPB</th><th class="num">Val BPB</th><th>Verdict &amp; Key Takeaway</th></tr>
+      </thead>
+      <tbody>
+        <tr class="win"><td><code>W10a / L04</code></td><td><code>1&minus;&radic;t</code> WSD cooldown to <code>0.0</code> (H&auml;gele et al. 2024, 25% cooldown)</td><td class="num">738.8</td><td class="num">1.9062</td><td class="num">1.7003 (90s)<br/>1.2265 (15m)</td><td><span class="badge b-good">KEEP</span> &minus;0.0137 BPB free win at 90s; sets 15m record <code>1.2265</code></td></tr>
+        <tr class="win"><td><code>W12a/d/e</code></td><td>1-pass <code>shift4 conv1d</code> + Zero-cat <code>Split3Linear</code> + Seg-parallel Stage-0 SSD + Fused zero-sync clip + <code>AsyncBatchPrefetcher</code> + <code>expandable_segments</code></td><td class="num">746.3 (BF16)<br/>833.6 (MXFP8)</td><td class="num">1.6950 (100M)</td><td class="num">1.6884 (90s)<br/>1.2265 (15m)</td><td><span class="badge b-good">KEEP (Default)</span> Pure-BF16 systems save ~12 ms/step with 100% zero math loss &amp; zero OOM defrag</td></tr>
+        <tr><td><code>W12b/c/e, C16, S05b, L02</code></td><td>Blackwell native <code>64&times;128</code> single-pass dual-quant <code>MXFP8Linear</code> + <strong>Fused <code>MXFP8SwiGLU</code></strong> (<code>BlockWise1x32</code>, <code>SWIZZLE_32_4_4</code>)</td><td class="num">833.6 (89M)<br/>377.4 (314M)</td><td class="num">1.7019 (100M)<br/>1.4949 (300M)</td><td class="num">1.4463 (5m)<br/>1.2554 (15m)</td><td><span class="badge b-warn">Opt-in</span> Huge +15&ndash;18% speed &amp; 5m win (&minus;16.3% time); RTN SwiGLU bwd hits floor past 300 MB</td></tr>
+        <tr><td><code>W11f, W14a, W17c, C15, L05</code></td><td>DeepSeek Engram / Meta BLT causal 2+3+4-byte hash tables (<code>V=32K, d=256</code>, <code>7&times;</code> sparse LR)</td><td class="num">796.0&ndash;819.5</td><td class="num">1.6054 (100M)<br/>1.4529 (300M)</td><td class="num">1.3951 (5m)<br/>1.2570 (15m)</td><td><span class="badge b-warn">Opt-in</span> Smashed 5m (&minus;0.0787 BPB, 16.9G VRAM); unregularized <code>wd=0</code> overfits past 300 MB</td></tr>
+        <tr><td><code>W10c, W14c, C14/C15</code></td><td>Progressive batch size (<code>ga=1</code> early &rarr; <code>ga=2</code>)</td><td class="num">822.6</td><td class="num">1.6765 (100M)</td><td class="num">1.4686 (89M)<br/>1.3951 (Engram)</td><td><span class="badge b-warn">Engram-only</span> Hurt dense 89M at 5m (+0.022 vs <code>C16</code>), boosted sparse Engram by &minus;0.036 BPB (<code>C15</code> vs <code>C17</code>)</td></tr>
+        <tr class="fail"><td><code>W10b/d/e/f/g, W14e</code></td><td>Linear cooldown, SWA on cosine/sqrt, Adam &beta;<sub>1</sub>=0.8 + WD decay, 8&times;/4&times; embed/head LR, higher LR 0.012</td><td class="num">733&ndash;818</td><td class="num">1.906&ndash;1.933</td><td class="num">1.691&ndash;1.725</td><td><span class="badge b-bad">Reject</span> All trailed <code>1&minus;&radic;t</code> to <code>0.0</code> with standard LR 0.008/1e-3</td></tr>
+        <tr class="fail"><td><code>W11a/b/c/g</code></td><td>Modded-NanoGPT zero-init head/proj, <code>resid_x0_lambdas</code>, U-Net long skips, DeepSeek-V3 MTP (k=4)</td><td class="num">674&ndash;761</td><td class="num">1.910&ndash;1.957</td><td class="num">1.702&ndash;1.712</td><td><span class="badge b-bad">Reject</span> Hurt speed or starved early Stage-1/Main gradients</td></tr>
+        <tr class="fail"><td><code>W13a/b/c/d</code></td><td>GQA 10Q/2KV + wider SwiGLU 2688, Half-RoPE + QK-scale, MXFP8 ReLU&sup2;-GLU, DeepSeek 2-stream Birkhoff mHC</td><td class="num">726&ndash;838</td><td class="num">1.907&ndash;1.913</td><td class="num">1.695&ndash;1.718</td><td><span class="badge b-bad">Reject</span> mHC improved 25M BPB (<code>1.9074</code>) but eager 2-stream FP32 cost &minus;107 KB/s; others softer</td></tr>
+        <tr class="fail"><td><code>W15a/b, W14f</code></td><td>Blackwell co-design <code>m2/m3 + T13</code> (925.7 KB/s!) &amp; Stage-0 <code>d_state=32</code> (856.5 KB/s)</td><td class="num">849&ndash;926</td><td class="num">1.915&ndash;1.970</td><td class="num">1.685&ndash;1.727</td><td><span class="badge b-bad">Reject</span> Cutting Stage-0 byte depth/state degrades equal-byte representation quality</td></tr>
+        <tr class="fail"><td><code>D03, D04, D06, D07</code></td><td>Cautious AdamW + Muon mom=0.92/b2=0.98, <code>[4.5, 2.0]</code> ratios, byte-prior bias + smear, progressive <code>seq_len</code> 1024&rarr;2048</td><td class="num">818&ndash;846</td><td class="num">1.688&ndash;1.704</td><td class="num">1.561&ndash;1.581 (3m)</td><td><span class="badge b-bad">Reject (3m)</span> Looked strong at 90s (<code>1.666&ndash;1.683</code>) but ALL lost to clean <code>D02</code> (<code>1.5584</code>) by 3 minutes!</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Updated Not Yet Tried Backlog (Highest-ROI Next Steps)</h3>
+    <table>
+      <thead>
+        <tr><th>Category</th><th>Idea Not Yet Tried</th><th>Expected Impact</th><th>Why High Priority Next</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Blackwell MXFP8</strong></td><td><strong>Stochastic-Rounding MXFP8 Backward + <code>E5M2</code> Backward Gradients</strong> (exact NVIDIA arXiv:2506.08027 Blackwell recipe) + keeping <code>SwiGLU</code> bwd in BF16/SR-FP8</td><td>Keeps full <strong>+15&ndash;20%</strong> (89M) &amp; <strong>+18&ndash;30%</strong> (314M+) MXFP8 speed <strong>with ZERO 15-min quantization floor!</strong></td><td><strong>#1 highest-ROI kernel research step</strong> &mdash; directly solves the 11.5% RTN SwiGLU bwd error we diagnosed</td></tr>
+        <tr><td><strong>Regularized Engram</strong></td><td><strong>Weight-Decayed / Dropout-Regularized DeepSeek Engram</strong> (<code>wd=0.1</code>, <code>ngram_lr_mult=2.0</code>, <code>V=8K&ndash;16K</code> + decayed LR)</td><td>Retains Engram's massive <code>&minus;0.05 to &minus;0.08 BPB</code> early boost without 15-min shortcut overfitting</td><td>Directly fixes the <code>wd=0.0, 7&times; LR</code> saturation caught by <code>L05</code></td></tr>
+        <tr><td><strong>Fused mHC-2</strong></td><td><strong>Triton-Fused 2-Stream Birkhoff mHC</strong> inside compiled Main <code>Block</code></td><td>Captures <code>W13d</code>'s sample-efficiency gain (<code>1.9074</code>) without eager FP32 memory overhead</td><td>Worth testing once fused into block norm/residual</td></tr>
+        <tr><td><strong>Graph Capture</strong></td><td><strong>CUDA Graphs</strong> for static-shape Stage-0 (<code>T=65,536</code>) &amp; autoregressive <code>step()</code> inference decoding</td><td>2&ndash;4&times; faster inference <code>step()</code> (~600&ndash;900 B/s); cuts CPU dispatch overhead on RTX 5090</td><td>Best ROI for live chat latency + removing residual CPU launch gaps</td></tr>
+        <tr><td><strong>Compiler</strong></td><td><code>torch.compile(mode="max-autotune-no-cudagraphs")</code> on Main <code>T12/T20</code></td><td>0&ndash;4% on Main BF16 GEMMs</td><td>Worth amortizing 5-min compile time on multi-hour H100 runs</td></tr>
+        <tr><td><strong>Scale &amp; Data</strong></td><td><strong>Multi-hour training on prepared 16.78 GB corpus (<code>data/pretrain_16g/</code>)</strong> (FineWeb-Edu + Cosmopedia-v2 + FineMath-4plus) + <strong>DDP/FSDP2</strong> + <code>seq_len=4096&ndash;8192</code></td><td>Massive real-world reasoning &amp; math intelligence jump</td><td>16.78 GB corpus is already built and ready to train!</td></tr>
+        <tr><td><strong>Inference Runtime</strong></td><td><strong>Rust inference engine</strong> (<code>cudarc</code> / custom CUDA kernels) for single-byte <code>step()</code> serving</td><td>Zero Python dispatch overhead during live streaming chat</td><td>Serving/deployment only (training is 99.4% GPU-bound)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>12. Project Map, Verification &amp; Colab H100 Scaling Commands</h2>
+  <div class="two-col">
+    <div class="card">
+      <h3>Key Files in Repository</h3>
+      <ul>
+        <li><code>wiimiimodel/model.py</code> &mdash; Recursive <code>HNet</code> &amp; <code>HNetForCausalLM</code> + compiled residual+STE + optional Engram 2/3/4-gram, smear gate, MTP, byte-prior bias</li>
+        <li><code>wiimiimodel/modules/dc.py</code> &mdash; Compiled <code>RoutingModule</code>, <code>int32</code> <code>ChunkLayer</code>, DeChunk, Ratio Loss</li>
+        <li><code>wiimiimodel/modules/mamba2.py</code> &mdash; Pure-Triton Mamba-2 + zero-cat <code>_Split3LinearFn</code> + segment-parallel cached SSD &amp; gated RMSNorm <code>custom_op</code>s + <code>step()</code></li>
+        <li><code>wiimiimodel/modules/attention.py</code> &mdash; Native zero-scatter Varlen FlashAttention-2 with native SWA=256 &amp; GQA + optional QK-scale, Gated Attn &amp; Value Residual</li>
+        <li><code>wiimiimodel/modules/mlp.py</code> &mdash; SwiGLU / ReLU&sup2;-GLU with automatic Fused Blackwell <code>MXFP8SwiGLU</code> dispatch</li>
+        <li><code>wiimiimodel/modules/isotropic.py</code> &mdash; Compiled Isotropic stack (all 30 blocks + RMSNorm) + optional Block AttnRes, U-Net skips, 2-stream Birkhoff mHC</li>
+        <li><code>wiimiimodel/kernels/</code> &mdash; Custom Triton kernels: <code>mxfp8_linear.py</code> (Blackwell 64&times;128 dual-quant MXFP8 + Fused MXFP8SwiGLU), <code>polar_express.py</code> (symmetric <code>XX^T</code>), <code>mamba2_ssd.py</code> (1-pass <code>shift4 conv1d</code>), <code>ema_scan.py</code>, <code>triton_ssd/</code></li>
+        <li><code>wiimiimodel/optim.py</code> &mdash; Zero-copy contiguous-bucket NorMuon + Triton Symmetric PE + fused zero-sync <code>max_grad_norm</code> clip + 3-stream concurrent AdamW/Muon</li>
+        <li><code>wiimiimodel/data.py</code> &mdash; Zero-copy memmap byte loader + <code>AsyncBatchPrefetcher</code> (pinned memory + dedicated CUDA copy stream)</li>
+        <li><code>scripts/train_pretrain.py</code> &mdash; V4 Champion defaults (Pure-BF16 V4 systems, <code>1&minus;&radic;t</code> to <code>0.0</code>, zero-sync step loop, optional <code>--mxfp8-all</code>) + full <code>--resume</code></li>
+        <li><code>scripts/bench_harness.py</code> &mdash; Deterministic hill-climbing harness (<strong>140 runs</strong> in <code>runs/hillclimb/experiments.jsonl</code>)</li>
+        <li><code>tests/test_hnet.py</code> &mdash; <strong>24/24 tests passing</strong> (kernels, parity, V2/V3/V4 systems, MXFP8 0xFF safety, GQA/Engram/mHC parity, exact <code>--resume</code>, legacy <code>runs/sft/best.pt</code> compat)</li>
+        <li><code>configs/</code> &mdash; <code>hnet_2stage_85m_v2.json</code> (89M Long-Horizon Champion), <code>hnet_2stage_85m_v4_engram.json</code> (Engram opt-in), <code>hnet_2stage_300m_colab.json</code> (313.7M Colab H100)</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Colab H100 / Local RTX 5090 Launch Plan &mdash; Updated for V4</h3>
+      <ol>
+        <li><strong>Long-Horizon Local Default (Zero Quantization Floor):</strong> <code>configs/hnet_2stage_85m_v2.json</code> with Pure-BF16 V4 defaults (<code>Split3Linear + shift4 + segSSD + fusedClip + async + 1&minus;&radic;t to 0.0</code>, <code>746 KB/s</code>, 15m record <code>1.2265</code> BPB).</li>
+        <li><strong>Fast Prototyping / Short-Horizon Mode (&le;5m / 250 MB):</strong> Add <code>--mxfp8-all</code> (<strong>814&ndash;834 KB/s</strong>, <code>1.4463</code> BPB at 5m, &minus;16.3% wall-clock) or <code>--config configs/hnet_2stage_85m_v4_engram.json --mxfp8-all --ngram-lr-mult 7.0 --progressive-ga-frac 0.25</code> (<strong><code>1.3951</code> BPB at 5m</strong>, &minus;25.7% wall-clock, <code>16.9 GB</code> VRAM).</li>
+        <li><strong>313.7M Colab H100 Scaling:</strong> <code>configs/hnet_2stage_300m_colab.json</code> verified on RTX 5090 at <code>312.7 KB/s</code> (Pure-BF16 V4) and <strong><code>377.4 KB/s</code> late in <code>20.3 GB</code> VRAM</strong> with <code>--mxfp8-all</code> (<strong>+52% avg / +42.5% late</strong> vs Wave-1 <code>S01</code>!). Chain sessions seamlessly via <code>--resume latest.pt</code>.</li>
+        <li><strong>Prepared 16.78 GB Multi-Source Corpus:</strong> <code>data/pretrain_16g/</code> (61% FineWeb-Edu, 26% Cosmopedia-v2, 13% FineMath-4plus) is already downloaded and ready for multi-hour training!</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Quick Commands</h3>
+    <pre>uv sync
+uv run pytest -v tests/test_hnet.py
+uv run python scripts/chat.py --checkpoint runs/sft/best.pt --show-chunks
+
+# Local V4 Long-Horizon Champion (Pure-BF16, zero quantization floor, 746 KB/s, 15m record 1.2265)
+uv run python scripts/train_pretrain.py \
+  --config configs/hnet_2stage_85m_v2.json --data-dir data/pretrain_16g \
+  --out-dir runs/pretrain_v4 --budget-minutes 120 --batch-size 32 --seq-len 2048 --grad-accum 2
+
+# Fast Short-Horizon Blackwell MXFP8 + Engram Mode (1.3951 BPB in 5 min, 16.9 GB VRAM)
+uv run python scripts/train_pretrain.py \
+  --config configs/hnet_2stage_85m_v4_engram.json --mxfp8-all --no-mxfp8-bf16-cooldown \
+  --ngram-lr-mult 7.0 --progressive-ga-frac 0.25 --out-dir runs/pretrain_v4_engram --budget-minutes 5
+
+# Colab H100 313.7M Scaling Run (chain sessions cleanly with --resume latest.pt)
+uv run python scripts/train_pretrain.py \
+  --config configs/hnet_2stage_300m_colab.json --out-dir /content/drive/MyDrive/wiimii_314m \
+  --budget-minutes 960 --batch-size 48 --seq-len 2048 --grad-accum 2 \
+  --muon-lr 0.006 --adam-lr 8.0e-4 --ns-steps 4 --fp32-master</pre>
+  </div>
+</div>
+</body>
+</html>

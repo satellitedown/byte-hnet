@@ -1,0 +1,30 @@
+{
+  "arch_layout": ["m4", ["T1m4", ["T20"], "m4T1"], "m4"],
+  "d_model": [384, 640, 1024],
+  "d_intermediate": [0, 2048, 3072],
+  "vocab_size": 256,
+  "ssm_cfg": {
+    "d_conv": 4,
+    "expand": 2,
+    "d_state": 64,
+    "headdim": 64,
+    "chunk_size": 256,
+    "ngroups": 1
+  },
+  "attn_cfg": {
+    "num_heads": [6, 10, 16],
+    "rotary_emb_dim": [64, 64, 64],
+    "window_size": [-1, 256, -1],
+    "rotary_base": 10000.0,
+    "gated_attn": "none"
+  },
+  "tie_embeddings": false,
+  "target_ratios": [4.0, 2.0],
+  "ratio_loss_weight": 0.03,
+  "lr_multipliers": [2.5, 1.5, 1.0],
+  "initializer_range": 0.02,
+  "fp8_main": false,
+  "attn_res_block_size": 0,
+  "value_residual": false,
+  "mlp_type": "swiglu"
+}
