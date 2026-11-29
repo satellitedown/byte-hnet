@@ -135,3 +135,21 @@ uv run python scripts/train_sft.py --pretrain-ckpt runs/pretrain_565m/best.pt --
   --out-dir runs/sft_565m --budget-minutes 30 --max-seq-len 4096 --target-bytes-per-micro 32768 --coder-prompts
 uv run python scripts/chat.py --checkpoint runs/sft_565m/best.pt --show-chunks
 ```
+
+### 7. Local/Cloud Dashboard TUI, Auto-Idle Local Training & Omarchy Bar Widget
+Seamless day/night **Colab H100 ↔ Local RTX 5090** handoff (`262,144` B/step exact parity, `--session-minutes`, graceful `SIGTERM` checkpoint save):
+```bash
+# Install hnet-ctl & hnet-tui on PATH + official google-colab-cli
+chmod +x scripts/hnet_ctl.py scripts/dashboard_tui.py
+ln -sf "$PWD/scripts/hnet_ctl.py" ~/.local/bin/hnet-ctl
+ln -sf "$PWD/scripts/dashboard_tui.py" ~/.local/bin/hnet-tui
+uv tool install google-colab-cli && colab usage
+
+# Launch interactive terminal dashboard TUI (progress, BPB sparkline, GPU stats, auto-idle toggle, cloud handoff)
+hnet-tui
+
+# Optional: Install native Omarchy top-right bar widget with built-in Wayland IdleMonitor
+mkdir -p ~/.config/omarchy/plugins/byte-hnet.trainer
+cp omarchy-plugin/* ~/.config/omarchy/plugins/byte-hnet.trainer/
+omarchy plugin enable byte-hnet.trainer && omarchy bar put byte-hnet.trainer --section right
+```

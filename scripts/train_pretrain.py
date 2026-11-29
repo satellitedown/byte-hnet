@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import signal
 import time
 from pathlib import Path
 
@@ -106,6 +107,12 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path, default=Path("runs/pretrain"))
     parser.add_argument("--resume", type=Path, default=None, help="Path to resumable checkpoint (e.g. runs/pretrain/latest.pt)")
     parser.add_argument("--budget-minutes", type=float, default=85.0, help="Total wall-clock training budget in minutes")
+    parser.add_argument(
+        "--session-minutes",
+        type=float,
+        default=0.0,
+        help="Optional per-session wall-clock cap (0 = disabled). Ideal with --max-steps for day/night H100<->5090 handoffs!",
+    )
     parser.add_argument("--max-steps", type=int, default=0, help="Optional hard step cap (0 = time-budgeted)")
     parser.add_argument("--batch-size", type=int, default=32, help="Microbatch sequences")
     parser.add_argument("--seq-len", type=int, default=2048, help="Bytes per sequence")
@@ -292,14 +299,33 @@ def main() -> None:
     last_log_t = t_start
     last_log_bytes = total_bytes
     mxfp8_switched_bf16 = False
+    session_sec = args.session_minutes * 60.0 if args.session_minutes > 0 else 0.0
+    stop_reason: str | None = None
+
+    def _handle_stop(signum, _frame):
+        nonlocal stop_reason
+        if stop_reason is None:
+            stop_reason = f"signal:{signum}"
+            print(f"\n[pretrain] Graceful stop requested ({stop_reason}); finishing current step & saving latest.pt...", flush=True)
+
+    prev_sigterm = signal.signal(signal.SIGTERM, _handle_stop)
+    prev_sigint = signal.signal(signal.SIGINT, _handle_stop)
 
     print(
         f"[pretrain] Starting training loop (budget={args.budget_minutes:.1f} min, "
-        f"max_steps={args.max_steps or 'time-based'}, schedule={args.cooldown_schedule}->{args.min_lr_frac})..."
+        f"session={args.session_minutes:.1f} min, max_steps={args.max_steps or 'time-based'}, "
+        f"schedule={args.cooldown_schedule}->{args.min_lr_frac})..."
     )
     try:
         while True:
-            elapsed = elapsed_offset + (time.perf_counter() - t_start)
+            if stop_reason is not None:
+                break
+            session_now = time.perf_counter() - t_start
+            elapsed = elapsed_offset + session_now
+            if session_sec > 0 and session_now >= session_sec:
+                stop_reason = "session_limit"
+                print(f"\n[pretrain] Session limit ({args.session_minutes:.1f}m) reached; saving latest.pt cleanly...", flush=True)
+                break
             if args.max_steps > 0 and step >= args.max_steps:
                 break
             if args.max_steps == 0 and elapsed >= budget_sec:
@@ -452,24 +478,30 @@ def main() -> None:
                         + "\n"
                     )
     finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
+        signal.signal(signal.SIGINT, prev_sigint)
         if prefetcher is not None:
             prefetcher.close()
 
     total_elapsed = elapsed_offset + (time.perf_counter() - t_start)
-    ev = evaluate_bpb(model, val_ds, batch_size=args.batch_size, num_batches=32, device=device)
-    val_bpb = ev["val_bpb"]
-    if val_bpb < best_val_bpb:
-        best_val_bpb = val_bpb
-        save_ckpt(args.out_dir / "best.pt", model, cfg, step, total_bytes, val_bpb)
-    save_ckpt(
-        args.out_dir / "final.pt",
-        model,
-        cfg,
-        step,
-        total_bytes,
-        val_bpb,
-        extra={"elapsed_sec": total_elapsed},
-    )
+    if stop_reason is not None and stop_reason.startswith("signal:"):
+        # Fast exit on user/idle wake: skip heavy final eval so GPU releases in seconds
+        val_bpb = best_val_bpb if math.isfinite(best_val_bpb) else float("nan")
+    else:
+        ev = evaluate_bpb(model, val_ds, batch_size=args.batch_size, num_batches=32, device=device)
+        val_bpb = ev["val_bpb"]
+        if val_bpb < best_val_bpb:
+            best_val_bpb = val_bpb
+            save_ckpt(args.out_dir / "best.pt", model, cfg, step, total_bytes, val_bpb)
+        save_ckpt(
+            args.out_dir / "final.pt",
+            model,
+            cfg,
+            step,
+            total_bytes,
+            val_bpb,
+            extra={"elapsed_sec": total_elapsed},
+        )
     save_ckpt(
         args.out_dir / "latest.pt",
         model,
@@ -483,14 +515,16 @@ def main() -> None:
 
     session_elapsed = time.perf_counter() - t_start
     avg_bps = total_bytes / max(total_elapsed, 1e-6)
+    tag = f"PAUSED ({stop_reason})" if stop_reason else "COMPLETE"
     print(
-        f"\n[pretrain] COMPLETE in {total_elapsed/60:.2f} min (session {session_elapsed/60:.2f}m) | "
+        f"\n[pretrain] {tag} in {total_elapsed/60:.2f} min (session {session_elapsed/60:.2f}m) | "
         f"steps={step} | total_bytes={total_bytes/1e9:.3f} GB (~{total_bytes/4.57e9:.3f}B tok-eq) | "
         f"avg={avg_bps/1e6:.2f} MB/s | final_val_bpb={val_bpb:.4f} | best_val_bpb={best_val_bpb:.4f}"
     )
-    viz = inspect_chunks(model, probe_text, tok)
-    for s, (ch, cr) in enumerate(zip(viz["stage_chunks"], viz["stage_ratios"])):
-        print(f"  [FINAL CHUNKS S{s} ({cr:.2f} B/ch)] {format_chunks_plain(ch)}")
+    if not (stop_reason and stop_reason.startswith("signal:")):
+        viz = inspect_chunks(model, probe_text, tok)
+        for s, (ch, cr) in enumerate(zip(viz["stage_chunks"], viz["stage_ratios"])):
+            print(f"  [FINAL CHUNKS S{s} ({cr:.2f} B/ch)] {format_chunks_plain(ch)}")
 
 
 if __name__ == "__main__":

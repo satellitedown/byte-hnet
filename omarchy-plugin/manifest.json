@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "byte-hnet.trainer",
+  "name": "byte-hnet Trainer",
+  "version": "1.0.0",
+  "author": "satellitedown",
+  "license": "MIT",
+  "description": "Live local RTX / Colab H100 training status, Wayland idle-auto trainer, and one-click cloud handoff in the Omarchy bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "byte-hnet Trainer",
+    "description": "Monitor byte-hnet training progress, toggle auto-idle local training, switch between local GPU and Colab H100, and launch the TUI.",
+    "category": "AI",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshIntervalSec": 5
+    },
+    "schema": [
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "min": 2,
+        "max": 60,
+        "step": 1,
+        "defaultValue": 5
+      }
+    ]
+  }
+}
