@@ -204,18 +204,20 @@ def _run_tui(stdscr: curses.window) -> None:
         _safe_add(stdscr, 13, 3, f"Data: {d_txt}", c_green if dinfo.get("ready") else c_yellow)
         _safe_add(stdscr, 14, 3, f"Batch: 4x4096x16 = 262 KB/step | PID: {st['local_pid'] or '—'}", c_dim)
 
-        _draw_box(stdscr, 9, mid_x, 7, right_w, f"Colab Cloud ({st['colab_session']})", c_dim, c_cyan if st["cloud_active"] else c_bold)
-        c_state = "ACTIVE" if st["cloud_active"] else ("SYNCING" if st["handoff_running"] else "STOPPED")
-        _safe_add(stdscr, 10, mid_x + 2, f"Session: {c_state}   GPU: {st['colab_gpu']}", c_cyan if st["cloud_active"] else c_dim)
+        _draw_box(stdscr, 9, mid_x, 7, right_w, f"Colab Cloud & Drive Sync (0-CU Transfer)", c_dim, c_cyan if st["cloud_active"] else c_bold)
+        c_src = f" ({st['cloud_source']})" if st.get("cloud_source") else ""
+        c_state = f"ACTIVE{c_src}" if st["cloud_active"] else ("SYNCING" if st["handoff_running"] else "STOPPED")
+        _safe_add(stdscr, 10, mid_x + 2, f"Cloud:   {c_state}   GPU: {st['colab_gpu']}", c_cyan if st["cloud_active"] else c_dim)
         cu_b = f"{st['cloud_cu_balance']:.1f} CUs" if st["cloud_cu_balance"] is not None else "press [u] to check"
         cu_r = f" ({st['cloud_cu_rate']:.1f}/hr)" if st["cloud_cu_rate"] is not None else ""
         _safe_add(stdscr, 11, mid_x + 2, f"Balance: {cu_b}{cu_r}")
-        _safe_add(stdscr, 12, mid_x + 2, f"CLI:     {'installed' if st['colab_installed'] else 'missing'}  |  Batch: 16x4096x4")
+        drv_txt = "gdrive linked (0-CU sync!)" if st.get("drive_ready") else "run `hnet-ctl drive-auth`"
+        _safe_add(stdscr, 12, mid_x + 2, f"Drive:   {drv_txt}", c_green if st.get("drive_ready") else c_yellow)
         if st["busy_action"]:
             _safe_add(stdscr, 13, mid_x + 2, f"Task:    {st['busy_action']}", c_yellow)
         else:
-            _safe_add(stdscr, 13, mid_x + 2, f"Handoff: [c] Local→Cloud  [d] Cloud→Local", c_dim)
-        _safe_add(stdscr, 14, mid_x + 2, f"Note:    100% step/LR parity across GPUs", c_dim)
+            _safe_add(stdscr, 13, mid_x + 2, f"Sync:    [s] Push Drive  [c] →Cloud  [d] ←Pull+Local", c_dim)
+        _safe_add(stdscr, 14, mid_x + 2, f"Note:    Uploads to Drive while H100 is OFF (0 CU)", c_dim)
 
         # --- Auto-Idle Policy Banner (rows 16..18) ---
         _draw_box(stdscr, 16, 1, 3, W - 2, "Auto-Idle Local Training (Wayland IdleMonitor)", c_dim, c_yellow if st["idle_auto_enabled"] else c_dim)
@@ -265,7 +267,7 @@ def _run_tui(stdscr: curses.window) -> None:
         elif st["last_message"]:
             _safe_add(stdscr, msg_row, 2, f"✓ {st['last_message']}", c_green)
 
-        footer = " [l] Local Start/Stop  [i] Auto-Idle  [+/-] Min  [c] →Cloud H100  [d] ←Pull+Local  [x] Stop Cloud  [p] Prep Data  [u] CUs  [q] Quit "
+        footer = " [l] Local  [i] Auto-Idle  [+/-] Min  [s] Push Drive(0CU)  [c] →Cloud  [d] ←Pull+Local  [x] Pull Only  [u] Refresh  [q] Quit "
         _safe_add(stdscr, H - 1, 0, footer[: max(1, W - 1)], curses.A_REVERSE)
         stdscr.refresh()
 
@@ -282,6 +284,10 @@ def _run_tui(stdscr: curses.window) -> None:
             else:
                 _, msg = start_local(idle_triggered=False)
             set_toast(msg)
+            last_poll = 0.0
+        elif ch in (ord("s"), ord("S")):
+            _, msg = spawn_handoff_worker("drive-push")
+            set_toast(msg + " (0 CUs burned — watch handoff.log)")
             last_poll = 0.0
         elif ch in (ord("i"), ord("I")):
             nst = set_idle_auto(toggle=True)

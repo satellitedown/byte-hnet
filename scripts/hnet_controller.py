@@ -51,11 +51,16 @@ DEFAULT_STATE: dict[str, Any] = {
     "busy_action": "",
     "colab_session": "c4-h100",
     "colab_gpu": "H100",
+    "colab_notebook_url": "https://colab.research.google.com/github/satellitedown/byte-hnet/blob/main/notebooks/colab_c4_565m_coder.ipynb",
+    "drive_remote": "gdrive",
+    "drive_root": "byte-hnet-c4",
     "cloud_active": False,
+    "cloud_source": "",
     "cloud_cu_balance": None,
     "cloud_cu_rate": None,
     "cloud_last_checked": 0.0,
     "cloud_metrics": {},
+    "drive_last_sync": 0.0,
     "last_message": "Ready",
     "last_error": "",
     "updated_at": 0.0,
@@ -154,6 +159,75 @@ def query_gpu_stats() -> dict[str, Any]:
         return {"available": False}
 
 
+def _rclone_bin() -> str | None:
+    return shutil.which("rclone")
+
+
+def _drive_remote_configured(remote_name: str = "gdrive") -> bool:
+    """Fast (<1ms) check whether rclone has `[remote_name]` configured."""
+    if not _rclone_bin():
+        return False
+    cfg_paths = [
+        Path.home() / ".config" / "rclone" / "rclone.conf",
+        Path.home() / ".rclone.conf",
+    ]
+    header = f"[{remote_name}]"
+    for p in cfg_paths:
+        if p.exists():
+            try:
+                if header in p.read_text(errors="ignore"):
+                    return True
+            except Exception:
+                pass
+    return False
+
+
+def _parse_metrics_lines(lines: list[str]) -> dict[str, Any]:
+    res: dict[str, Any] = {
+        "step": 0,
+        "total_bytes": 0,
+        "bytes_per_sec": 0.0,
+        "train_bpb": None,
+        "val_bpb": None,
+        "best_val_bpb": None,
+        "total_compression": None,
+        "lr_factor": None,
+        "elapsed_sec": 0.0,
+        "bpb_history": [],
+    }
+    history: list[float] = []
+    best_val: float | None = None
+    for ln in lines:
+        if not ln.strip():
+            continue
+        try:
+            rec = json.loads(ln)
+        except Exception:
+            continue
+        phase = rec.get("phase")
+        if phase == "pretrain":
+            res["step"] = int(rec.get("step", res["step"]))
+            res["total_bytes"] = int(rec.get("total_bytes", res["total_bytes"]))
+            res["bytes_per_sec"] = float(rec.get("bytes_per_sec", res["bytes_per_sec"]))
+            tb = rec.get("train_bpb")
+            if tb is not None:
+                res["train_bpb"] = float(tb)
+                history.append(float(tb))
+            res["total_compression"] = rec.get("total_compression", res["total_compression"])
+            res["lr_factor"] = rec.get("lr_factor", res["lr_factor"])
+            res["elapsed_sec"] = float(rec.get("elapsed_sec", res["elapsed_sec"]))
+        elif phase == "pretrain_val":
+            vb = rec.get("val_bpb")
+            if vb is not None:
+                vb_f = float(vb)
+                res["val_bpb"] = vb_f
+                if best_val is None or vb_f < best_val:
+                    best_val = vb_f
+    res["best_val_bpb"] = best_val
+    res["bpb_history"] = history[-48:]
+    return res
+
+
 def _read_local_metrics(out_dir: Path) -> dict[str, Any]:
     metrics_file = out_dir / "metrics.jsonl"
     result: dict[str, Any] = {
@@ -172,47 +246,17 @@ def _read_local_metrics(out_dir: Path) -> dict[str, Any]:
     if not metrics_file.exists():
         return result
     try:
-        # Read tail efficiently (last 256 KB covers thousands of steps)
         size = metrics_file.stat().st_size
         with metrics_file.open("rb") as f:
             if size > 262_144:
                 f.seek(size - 262_144)
-                f.readline()  # discard partial first line
+                f.readline()
             lines = f.read().decode("utf-8", errors="ignore").splitlines()
-
-        history: list[float] = []
-        best_val: float | None = None
-        for ln in lines:
-            if not ln.strip():
-                continue
-            try:
-                rec = json.loads(ln)
-            except Exception:
-                continue
-            phase = rec.get("phase")
-            if phase == "pretrain":
-                result["step"] = int(rec.get("step", result["step"]))
-                result["total_bytes"] = int(rec.get("total_bytes", result["total_bytes"]))
-                result["bytes_per_sec"] = float(rec.get("bytes_per_sec", result["bytes_per_sec"]))
-                tb = rec.get("train_bpb")
-                if tb is not None:
-                    result["train_bpb"] = float(tb)
-                    history.append(float(tb))
-                result["total_compression"] = rec.get("total_compression", result["total_compression"])
-                result["lr_factor"] = rec.get("lr_factor", result["lr_factor"])
-                result["elapsed_sec"] = float(rec.get("elapsed_sec", result["elapsed_sec"]))
-            elif phase == "pretrain_val":
-                vb = rec.get("val_bpb")
-                if vb is not None:
-                    vb_f = float(vb)
-                    result["val_bpb"] = vb_f
-                    if best_val is None or vb_f < best_val:
-                        best_val = vb_f
-        result["best_val_bpb"] = best_val
-        result["bpb_history"] = history[-48:]
+        parsed = _parse_metrics_lines(lines)
+        parsed["has_checkpoint"] = result["has_checkpoint"]
+        return parsed
     except Exception:
-        pass
-    return result
+        return result
 
 
 def _data_readiness(root: Path, data_rel: str) -> dict[str, Any]:
@@ -329,10 +373,15 @@ def get_status() -> dict[str, Any]:
         "colab_session": st.get("colab_session", "c4-h100"),
         "colab_gpu": st.get("colab_gpu", "H100"),
         "cloud_active": bool(st.get("cloud_active")),
+        "cloud_source": st.get("cloud_source") or "",
         "cloud_cu_balance": st.get("cloud_cu_balance"),
         "cloud_cu_rate": st.get("cloud_cu_rate"),
         "cloud_last_checked": st.get("cloud_last_checked", 0.0),
         "colab_installed": shutil.which("colab") is not None,
+        "rclone_installed": _rclone_bin() is not None,
+        "drive_ready": _drive_remote_configured(st.get("drive_remote", "gdrive")),
+        "drive_remote": st.get("drive_remote", "gdrive"),
+        "drive_last_sync": st.get("drive_last_sync", 0.0),
         "gpu": gpu,
         "data": data_info,
         "last_message": st.get("last_message", ""),
@@ -555,63 +604,187 @@ def _colab_exec(colab: str, sess: str, code: str, timeout: float = 120.0) -> tup
     return _run_cmd([colab, "exec", "-s", sess, "--timeout", exec_to], timeout=timeout, stdin_text=code)
 
 
+def _open_url_browser(url: str) -> None:
+    opener = shutil.which("xdg-open")
+    if not opener:
+        return
+    try:
+        subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception:
+        pass
+
+
+def _drive_run_path(st: dict[str, Any]) -> str:
+    return f"{st.get('drive_remote', 'gdrive')}:{st.get('drive_root', 'byte-hnet-c4')}/runs/pretrain_565m"
+
+
+def _drive_data_path(st: dict[str, Any]) -> str:
+    return f"{st.get('drive_remote', 'gdrive')}:{st.get('drive_root', 'byte-hnet-c4')}/data"
+
+
+def _rclone_push_checkpoints(st: dict[str, Any], root: Path) -> bool:
+    """Zero-CU-waste resumable upload of latest.pt/best.pt/metrics.jsonl to Google Drive."""
+    rc_bin = _rclone_bin()
+    if not rc_bin or not _drive_remote_configured(st.get("drive_remote", "gdrive")):
+        return False
+    local_out = root / st["out_dir"]
+    files = [f for f in ("latest.pt", "best.pt", "metrics.jsonl", "config.json") if (local_out / f).exists()]
+    if not files:
+        _log_handoff("No local checkpoints to push to Drive yet.")
+        return True
+    dest = _drive_run_path(st)
+    for fname in files:
+        src = local_out / fname
+        size_mb = src.stat().st_size / 1e6
+        update_state(busy_action=f"Drive push: {fname} ({size_mb:.0f} MB, 0 CU)...")
+        _log_handoff(f"rclone copyto {fname} ({size_mb:.1f} MB) -> {dest}/{fname}")
+        rc, out = _run_cmd(
+            [
+                rc_bin, "copyto", str(src), f"{dest}/{fname}",
+                "--drive-chunk-size", "64M",
+                "--retries", "5",
+                "--low-level-retries", "10",
+            ],
+            timeout=3600.0,
+        )
+        if rc != 0:
+            raise RuntimeError(f"rclone push {fname} failed: {out[-200:]}")
+    update_state(drive_last_sync=time.time())
+    _log_handoff("Drive checkpoint push complete (0 CUs burned).")
+    return True
+
+
+def _rclone_pull_checkpoints(st: dict[str, Any], root: Path) -> bool:
+    """Zero-CU-waste resumable download of latest.pt/best.pt/metrics.jsonl from Google Drive."""
+    rc_bin = _rclone_bin()
+    if not rc_bin or not _drive_remote_configured(st.get("drive_remote", "gdrive")):
+        return False
+    local_out = root / st["out_dir"]
+    local_out.mkdir(parents=True, exist_ok=True)
+    src_base = _drive_run_path(st)
+    pulled_any = False
+    for fname in ("latest.pt", "best.pt", "metrics.jsonl", "config.json"):
+        update_state(busy_action=f"Drive pull: {fname} (0 CU)...")
+        rc, out = _run_cmd(
+            [
+                rc_bin, "copyto", f"{src_base}/{fname}", str(local_out / fname),
+                "--retries", "4",
+            ],
+            timeout=3600.0,
+        )
+        if rc == 0:
+            pulled_any = True
+            _log_handoff(f"Pulled {fname} from Drive -> {local_out / fname}")
+        else:
+            _log_handoff(f"Skipped {fname} on Drive (not present or error: {out[-100:]})")
+    if pulled_any:
+        update_state(drive_last_sync=time.time())
+    return pulled_any
+
+
+def _poll_drive_metrics(st: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+    """Read Drive metrics.jsonl (<1s, 0 CUs) to live-track browser Colab H100 runs in TUI/bar."""
+    rc_bin = _rclone_bin()
+    if not rc_bin or not _drive_remote_configured(st.get("drive_remote", "gdrive")):
+        return False, {}
+    mpath = f"{_drive_run_path(st)}/metrics.jsonl"
+    # Check file modification time via rclone lsjson
+    rc_ls, out_ls = _run_cmd([rc_bin, "lsjson", mpath], timeout=15.0)
+    if rc_ls != 0 or not out_ls.startswith("["):
+        return False, {}
+    try:
+        items = json.loads(out_ls)
+        if not items:
+            return False, {}
+        mod_str = str(items[0].get("ModTime") or "")
+        size = int(items[0].get("Size") or 0)
+    except Exception:
+        return False, {}
+
+    # Check if updated within last 15 minutes (indicating live Colab browser run)
+    is_recent = False
+    if mod_str:
+        try:
+            from datetime import datetime, timezone
+            ts = datetime.fromisoformat(mod_str.replace("Z", "+00:00")).timestamp()
+            is_recent = (time.time() - ts) < 900.0
+        except Exception:
+            pass
+
+    cmd = [rc_bin, "cat", mpath]
+    if size > 131072:
+        cmd.extend(["--offset", str(size - 131072)])
+    rc_cat, out_cat = _run_cmd(cmd, timeout=20.0)
+    if rc_cat != 0 or not out_cat:
+        return False, {}
+    lines = out_cat.splitlines()
+    if size > 131072 and len(lines) > 1:
+        lines = lines[1:]
+    parsed = _parse_metrics_lines(lines)
+    return is_recent, parsed
+
+
 def refresh_cloud_status() -> dict[str, Any]:
-    """Query colab CLI for CU balance, session liveness, and remote metrics."""
+    """Query Colab CLI for CU balance + session liveness AND Google Drive for live browser-run metrics."""
     st = load_state()
     colab = shutil.which("colab")
-    if not colab:
-        return update_state(last_error="colab CLI not installed (uv tool install google-colab-cli)")
-
     cu_bal = st.get("cloud_cu_balance")
     cu_rate = st.get("cloud_cu_rate")
-    rc_u, out_u = _run_cmd([colab, "usage"], timeout=20.0)
-    if rc_u == 0:
-        m_bal = re.search(r"(?:balance|available|remaining)[^\d]*([\d,]+(?:\.\d+)?)", out_u, re.I)
-        if not m_bal:
-            m_bal = re.search(r"([\d,]+(?:\.\d+)?)\s*(?:CU|compute units?)", out_u, re.I)
-        if m_bal:
-            cu_bal = float(m_bal.group(1).replace(",", ""))
-        m_rate = re.search(r"([\d.]+)\s*(?:CU|units?)\s*/\s*h", out_u, re.I)
-        if m_rate:
-            cu_rate = float(m_rate.group(1))
-    else:
-        return update_state(
-            cloud_last_checked=time.time(),
-            last_error="Colab CLI not signed in yet — run `colab usage` once in a terminal",
-        )
-
-    sess = st.get("colab_session", "c4-h100")
-    rc_s, out_s = _run_cmd([colab, "status", "-s", sess], timeout=20.0)
-    cloud_active = rc_s == 0 and ("not found" not in out_s.lower())
+    cloud_active = False
+    cloud_source = ""
     cloud_metrics = st.get("cloud_metrics") or {}
+    err_msg = ""
 
-    if cloud_active:
-        probe_py = (
-            "import json, pathlib; p = pathlib.Path('/content/byte-hnet/runs/pretrain_565m/metrics.jsonl'); "
-            "lines = [l for l in p.read_text().splitlines() if l.strip()] if p.exists() else []; "
-            "print(lines[-1] if lines else '{}')"
-        )
-        rc_m, out_m = _colab_exec(colab, sess, probe_py, timeout=25.0)
-        if rc_m == 0:
-            for ln in reversed(out_m.splitlines()):
-                ln = ln.strip()
-                if ln.startswith("{") and ln.endswith("}"):
-                    try:
-                        rec = json.loads(ln)
-                        if "step" in rec:
-                            cloud_metrics = rec
-                            break
-                    except Exception:
-                        pass
+    if colab:
+        rc_u, out_u = _run_cmd([colab, "usage"], timeout=20.0)
+        if rc_u == 0:
+            m_bal = re.search(r"(?:balance|available|remaining)[^\d]*([\d,]+(?:\.\d+)?)", out_u, re.I)
+            if not m_bal:
+                m_bal = re.search(r"([\d,]+(?:\.\d+)?)\s*(?:CU|compute units?)", out_u, re.I)
+            if m_bal:
+                cu_bal = float(m_bal.group(1).replace(",", ""))
+            m_rate = re.search(r"([\d.]+)\s*(?:CU|units?)\s*/\s*h", out_u, re.I)
+            if m_rate:
+                cu_rate = float(m_rate.group(1))
+            if cu_rate and cu_rate > 0.5:
+                cloud_active = True
+                cloud_source = "colab-browser"
+        else:
+            err_msg = "Colab CLI not signed in — run `colab usage` once"
 
+        sess = st.get("colab_session", "c4-h100")
+        rc_s, out_s = _run_cmd([colab, "status", "-s", sess], timeout=20.0)
+        if rc_s == 0 and ("not found" not in out_s.lower()):
+            cloud_active = True
+            cloud_source = "colab-cli"
+            probe_py = (
+                "import pathlib; p = pathlib.Path('/content/byte-hnet/runs/pretrain_565m/metrics.jsonl'); "
+                "print('\\n'.join(p.read_text().splitlines()[-48:]) if p.exists() else '')"
+            )
+            rc_m, out_m = _colab_exec(colab, sess, probe_py, timeout=25.0)
+            if rc_m == 0 and out_m:
+                parsed = _parse_metrics_lines(out_m.splitlines())
+                if parsed.get("step", 0) > 0:
+                    cloud_metrics = parsed
+
+    # Also poll Google Drive metrics.jsonl (0 CUs! Works with browser Colab H100 runs!)
+    drive_recent, drive_m = _poll_drive_metrics(st)
+    if drive_m.get("step", 0) >= int(cloud_metrics.get("step", 0)):
+        cloud_metrics = drive_m
+    if drive_recent and not _pid_matches(st.get("local_pid"), "train_pretrain.py"):
+        cloud_active = True
+        cloud_source = cloud_source or "drive-live"
+
+    src_lbl = f"ACTIVE ({cloud_source})" if cloud_active else "stopped"
     return update_state(
         cloud_active=cloud_active,
+        cloud_source=cloud_source,
         cloud_cu_balance=cu_bal,
         cloud_cu_rate=cu_rate,
         cloud_metrics=cloud_metrics,
         cloud_last_checked=time.time(),
-        last_message=f"Colab refreshed ({'ACTIVE' if cloud_active else 'stopped'})",
-        last_error="",
+        last_message=f"Cloud refreshed: {src_lbl}" + (f" · {cu_bal:.0f} CUs" if cu_bal is not None else ""),
+        last_error=err_msg,
     )
 
 
@@ -633,46 +806,96 @@ def spawn_handoff_worker(action: str, extra_args: list[str] | None = None) -> tu
     return True, f"Started {action}"
 
 
+def run_worker_drive_push(include_data: bool = False) -> None:
+    st = load_state()
+    root = Path(st.get("project_root") or PROJECT_ROOT)
+    try:
+        _log_handoff(f"=== DRIVE PUSH (0 CU, include_data={include_data}) ===")
+        if not _drive_remote_configured(st.get("drive_remote", "gdrive")):
+            raise RuntimeError("Drive not linked — run `hnet-ctl drive-auth` once in a terminal")
+        if _pid_matches(st.get("local_pid"), "train_pretrain.py"):
+            update_state(busy_action="Stopping local 5090...")
+            stop_local(wait_sec=35.0, reason="pushing to Drive")
+        _rclone_push_checkpoints(st, root)
+        if include_data:
+            rc_bin = _rclone_bin()
+            assert rc_bin is not None
+            for sub in (st["data_dir"], st["sft_dir"]):
+                src = root / sub
+                if src.exists():
+                    update_state(busy_action=f"Drive push: {src.name} (0 CU)...")
+                    _log_handoff(f"rclone copy {src} -> {_drive_data_path(st)}/{src.name}")
+                    rc, out = _run_cmd(
+                        [rc_bin, "copy", str(src), f"{_drive_data_path(st)}/{src.name}", "--transfers", "4", "--drive-chunk-size", "64M"],
+                        timeout=7200.0,
+                    )
+                    if rc != 0:
+                        raise RuntimeError(f"Drive data push failed: {out[-200:]}")
+        msg = "Synced checkpoint to Google Drive (0 CUs burned!)"
+        update_state(busy_action="", handoff_pid=None, last_message=msg, last_error="")
+        _notify("byte-hnet Drive Sync", msg)
+    except Exception as exc:
+        err = str(exc)
+        _log_handoff(f"ERROR: {err}")
+        update_state(busy_action="", handoff_pid=None, last_error=err)
+        _notify("byte-hnet Drive Error", err[:140])
+
+
 def run_worker_switch_to_cloud(gpu: str | None = None) -> None:
+    """Zero-CU-waste Local -> Cloud handoff:
+    1. Gracefully stops local RTX 5090 & saves latest.pt.
+    2. Uploads latest.pt to Google Drive FIRST while H100 is OFF (0 CUs burned!).
+    3. Attempts Colab CLI H100 launch (40s cap); if Google's CLI 503 gateway bug triggers,
+       opens the Colab H100 notebook directly in your browser ready for 1-click resume!
+    """
     st = load_state()
     root = Path(st.get("project_root") or PROJECT_ROOT)
     colab = shutil.which("colab")
     sess = st.get("colab_session", "c4-h100")
     target_gpu = gpu or st.get("colab_gpu", "H100")
+    drive_ok = _drive_remote_configured(st.get("drive_remote", "gdrive"))
 
     try:
-        _log_handoff(f"=== SWITCH TO CLOUD ({target_gpu}, session={sess}) ===")
-        if not colab:
-            raise RuntimeError("colab CLI not found — run `uv tool install google-colab-cli`")
-
+        _log_handoff(f"=== SWITCH TO CLOUD ({target_gpu}, drive_sync={drive_ok}) ===")
         # 1. Gracefully stop local training if active
         if _pid_matches(st.get("local_pid"), "train_pretrain.py"):
             update_state(busy_action="Stopping local 5090...")
             _log_handoff("Stopping local RTX 5090 training cleanly...")
             stop_local(wait_sec=35.0, reason="switching to cloud")
 
-        # 2. Verify Colab auth
-        update_state(busy_action="Checking Colab auth...")
-        rc, out = _run_cmd([colab, "sessions"], timeout=25.0)
-        if rc != 0:
-            raise RuntimeError("Colab CLI not authenticated — run `colab usage` once in terminal to sign in.")
+        # 2. Push checkpoint to Google Drive BEFORE spinning up any paid GPU (0 CUs burned!)
+        if drive_ok:
+            _rclone_push_checkpoints(st, root)
 
-        # 3. Provision Colab GPU session if not running
-        rc_st, _ = _run_cmd([colab, "status", "-s", sess], timeout=20.0)
-        if rc_st != 0:
-            update_state(busy_action=f"Provisioning Colab {target_gpu}...")
-            _log_handoff(f"Provisioning new Colab {target_gpu} VM ({sess})...")
-            rc_new, out_new = _run_cmd([colab, "new", "-s", sess, "--gpu", target_gpu], timeout=120.0)
-            _log_handoff(out_new)
-            if rc_new != 0 and target_gpu == "H100":
-                _log_handoff("H100 unavailable; retrying with A100...")
-                target_gpu = "A100"
-                rc_new, out_new = _run_cmd([colab, "new", "-s", sess, "--gpu", "A100", "--high-mem"], timeout=120.0)
-                _log_handoff(out_new)
-            if rc_new != 0:
-                raise RuntimeError(f"Failed to allocate Colab GPU: {out_new[:200]}")
+        # 3. Try Colab CLI H100 provisioning (capped at 45s so Google's 30s 503 bug never stalls)
+        cli_ready = False
+        if colab:
+            rc_st, _ = _run_cmd([colab, "status", "-s", sess], timeout=15.0)
+            if rc_st == 0:
+                cli_ready = True
+            else:
+                update_state(busy_action=f"Allocating Colab {target_gpu}...")
+                _log_handoff(f"Trying colab new -s {sess} --gpu {target_gpu} (45s cap)...")
+                try:
+                    rc_new, out_new = _run_cmd([colab, "new", "-s", sess, "--gpu", target_gpu], timeout=45.0)
+                    _log_handoff(out_new[-300:])
+                    cli_ready = rc_new == 0
+                except subprocess.TimeoutExpired:
+                    _log_handoff("Colab CLI hit upstream 30s 503 gateway timeout -> falling back to browser notebook.")
+                    cli_ready = False
 
-        # 4. Clone/update repo + lightweight deps on remote VM
+        if not cli_ready:
+            url = st.get("colab_notebook_url") or "https://colab.research.google.com"
+            _open_url_browser(url)
+            if drive_ok:
+                msg = "Checkpoint synced to Drive (0 CUs)! Opened Colab notebook — click Run on Cell 4."
+            else:
+                msg = "Colab CLI 503 -> Opened notebook. Run `hnet-ctl drive-auth` once for 0-CU Drive sync."
+            update_state(busy_action="", handoff_pid=None, last_message=msg, last_error="")
+            _notify("byte-hnet → Colab H100", msg)
+            return
+
+        # 4. Headless CLI path (when Google's /tun/m/assign succeeds)
         update_state(busy_action="Setting up repo on Colab...")
         setup_py = (
             "import os, subprocess, pathlib\n"
@@ -691,20 +914,17 @@ def run_worker_switch_to_cloud(gpu: str | None = None) -> None:
         if rc_set != 0:
             raise RuntimeError(f"Remote setup failed: {out_set[-200:]}")
 
-        # 5. Upload local latest.pt if present
+        # Upload checkpoint directly only if Drive wasn't already used
         local_ckpt = root / st["out_dir"] / "latest.pt"
-        if local_ckpt.exists():
+        if not drive_ok and local_ckpt.exists():
             update_state(busy_action="Uploading latest.pt to Colab...")
-            _log_handoff(f"Uploading {local_ckpt} ({local_ckpt.stat().st_size/1e9:.2f} GB)...")
             rc_up, out_up = _run_cmd(
                 [colab, "upload", "-s", sess, str(local_ckpt), "/content/byte-hnet/runs/pretrain_565m/latest.pt"],
                 timeout=1800.0,
             )
-            _log_handoff(out_up[-300:])
             if rc_up != 0:
                 raise RuntimeError(f"Checkpoint upload failed: {out_up[-200:]}")
 
-        # 6. Prepare remote coding corpus if missing, then launch background training on H100/A100
         update_state(busy_action=f"Launching {target_gpu} training...")
         bs = int(st["cloud_batch_size"])
         ga = int(st["cloud_grad_accum"])
@@ -721,11 +941,13 @@ if not (data_dir / 'val_000.bin').exists():
         subprocess.run(['rsync', '-ah', str(drive_data.parent) + '/', str(data_dir.parent) + '/'], check=True)
     else:
         subprocess.run(['python', 'scripts/prepare_coder_data.py', '--pretrain-dir', str(data_dir), '--skip-sft', '--train-mb', '56000'], check=True)
+out_dir = pathlib.Path('/content/drive/MyDrive/byte-hnet-c4/runs/pretrain_565m') if pathlib.Path('/content/drive/MyDrive').exists() else pathlib.Path('/content/byte-hnet/runs/pretrain_565m')
+out_dir.mkdir(parents=True, exist_ok=True)
 cmd = [
     'python', 'scripts/train_pretrain.py',
     '--config', '{st["config"]}',
     '--data-dir', str(data_dir),
-    '--out-dir', '/content/byte-hnet/runs/pretrain_565m',
+    '--out-dir', str(out_dir),
     '--max-steps', '{max_steps}',
     '--session-minutes', '1410',
     '--batch-size', '{bs}',
@@ -743,7 +965,7 @@ cmd = [
     '--ckpt-interval-sec', '1800',
     '--probe-mode', 'code',
 ]
-ckpt = pathlib.Path('/content/byte-hnet/runs/pretrain_565m/latest.pt')
+ckpt = out_dir / 'latest.pt'
 if ckpt.exists():
     cmd.extend(['--resume', str(ckpt)])
 env = os.environ.copy()
@@ -762,6 +984,7 @@ print('CLOUD_TRAIN_PID=' + str(p.pid))
         msg = f"Cloud {target_gpu} training live (session={sess})"
         update_state(
             cloud_active=True,
+            cloud_source="colab-cli",
             colab_gpu=target_gpu,
             busy_action="",
             handoff_pid=None,
@@ -777,58 +1000,74 @@ print('CLOUD_TRAIN_PID=' + str(p.pid))
 
 
 def run_worker_pull_cloud(start_local_after: bool = False) -> None:
+    """Zero-CU-waste Cloud -> Local pull:
+    1. If a CLI Colab VM is active, gracefully saves remote latest.pt and stops the VM FIRST.
+    2. Pulls latest.pt/best.pt/metrics.jsonl from Google Drive (0 CUs!) if configured,
+       or directly from the CLI VM if Drive isn't linked.
+    3. Optionally resumes local RTX 5090 immediately at that exact step!
+    """
     st = load_state()
     root = Path(st.get("project_root") or PROJECT_ROOT)
     colab = shutil.which("colab")
     sess = st.get("colab_session", "c4-h100")
+    drive_ok = _drive_remote_configured(st.get("drive_remote", "gdrive"))
 
     try:
-        _log_handoff(f"=== PULL FROM CLOUD & STOP VM (session={sess}, start_local={start_local_after}) ===")
-        if not colab:
-            raise RuntimeError("colab CLI not found")
+        _log_handoff(f"=== PULL CLOUD -> LOCAL (drive={drive_ok}, start_local={start_local_after}) ===")
+        cli_alive = False
+        if colab:
+            rc_st, _ = _run_cmd([colab, "status", "-s", sess], timeout=15.0)
+            cli_alive = rc_st == 0
 
-        # 1. Gracefully signal remote train_pretrain.py so it saves latest.pt cleanly
-        update_state(busy_action="Saving remote checkpoint...")
-        stop_py = (
-            "import os, signal, time, pathlib\n"
-            "pf = pathlib.Path('/content/hnet_train.pid')\n"
-            "if pf.exists():\n"
-            "    pid = int(pf.read_text().strip())\n"
-            "    try:\n"
-            "        os.kill(pid, signal.SIGTERM)\n"
-            "        for _ in range(90):\n"
-            "            if not pathlib.Path(f'/proc/{pid}').exists(): break\n"
-            "            time.sleep(0.5)\n"
-            "    except ProcessLookupError: pass\n"
-            "print('REMOTE_STOPPED')\n"
-        )
-        rc_sp, out_sp = _colab_exec(colab, sess, stop_py, timeout=90.0)
-        _log_handoff(out_sp[-300:])
-
-        # 2. Download latest.pt, best.pt, metrics.jsonl
-        local_out = root / st["out_dir"]
-        local_out.mkdir(parents=True, exist_ok=True)
-        for fname in ("latest.pt", "best.pt", "metrics.jsonl"):
-            update_state(busy_action=f"Downloading {fname}...")
-            rc_dl, out_dl = _run_cmd(
-                [colab, "download", "-s", sess, f"/content/byte-hnet/runs/pretrain_565m/{fname}", str(local_out / fname)],
-                timeout=1800.0,
+        if cli_alive and colab:
+            update_state(busy_action="Saving remote checkpoint...")
+            stop_py = (
+                "import os, signal, time, pathlib\n"
+                "pf = pathlib.Path('/content/hnet_train.pid')\n"
+                "if pf.exists():\n"
+                "    pid = int(pf.read_text().strip())\n"
+                "    try:\n"
+                "        os.kill(pid, signal.SIGTERM)\n"
+                "        for _ in range(90):\n"
+                "            if not pathlib.Path(f'/proc/{pid}').exists(): break\n"
+                "            time.sleep(0.5)\n"
+                "    except ProcessLookupError: pass\n"
+                "print('REMOTE_STOPPED')\n"
             )
-            _log_handoff(f"download {fname}: rc={rc_dl} {out_dl[-120:]}")
+            rc_sp, out_sp = _colab_exec(colab, sess, stop_py, timeout=90.0)
+            _log_handoff(out_sp[-300:])
 
-        # 3. Stop Colab VM immediately so zero idle CUs burn!
-        update_state(busy_action="Stopping Colab VM...")
-        rc_kill, out_kill = _run_cmd([colab, "stop", "-s", sess], timeout=60.0)
-        _log_handoff(f"colab stop: rc={rc_kill} {out_kill}")
+            if not drive_ok:
+                local_out = root / st["out_dir"]
+                local_out.mkdir(parents=True, exist_ok=True)
+                for fname in ("latest.pt", "best.pt", "metrics.jsonl"):
+                    update_state(busy_action=f"Downloading {fname}...")
+                    rc_dl, out_dl = _run_cmd(
+                        [colab, "download", "-s", sess, f"/content/byte-hnet/runs/pretrain_565m/{fname}", str(local_out / fname)],
+                        timeout=1800.0,
+                    )
+                    _log_handoff(f"download {fname}: rc={rc_dl} {out_dl[-120:]}")
+
+            update_state(busy_action="Stopping Colab VM...")
+            rc_kill, out_kill = _run_cmd([colab, "stop", "-s", sess], timeout=60.0)
+            _log_handoff(f"colab stop: rc={rc_kill} {out_kill}")
+
+        if drive_ok:
+            pulled = _rclone_pull_checkpoints(st, root)
+            if not pulled and not cli_alive:
+                raise RuntimeError("No checkpoint found on Google Drive yet (`gdrive:byte-hnet-c4/runs/pretrain_565m`)")
+        elif not cli_alive:
+            raise RuntimeError("No active CLI Colab session and Drive not linked — run `hnet-ctl drive-auth` once")
 
         update_state(
             cloud_active=False,
+            cloud_source="",
             busy_action="",
             handoff_pid=None,
-            last_message="Downloaded checkpoint & stopped Colab VM",
+            last_message="Pulled latest.pt from Drive (0 CUs!) & ready locally",
             last_error="",
         )
-        _notify("byte-hnet", "Downloaded cloud checkpoint & stopped Colab VM")
+        _notify("byte-hnet", "Pulled checkpoint (0 CUs) & ready locally")
 
         if start_local_after:
             start_local(idle_triggered=False)

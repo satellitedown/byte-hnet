@@ -17,10 +17,13 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from hnet_controller import (  # noqa: E402
+    _open_url_browser,
     get_status,
     handle_idle_enter,
     handle_idle_wake,
+    load_state,
     refresh_cloud_status,
+    run_worker_drive_push,
     run_worker_pull_cloud,
     run_worker_switch_to_cloud,
     set_idle_auto,
@@ -61,7 +64,13 @@ def main() -> None:
     p_sl.add_argument("--no-start", action="store_true", help="Only pull checkpoint & stop Colab VM")
 
     sub.add_parser("cloud-stop", help="Gracefully save/download remote checkpoint and stop Colab VM")
-    sub.add_parser("cloud-refresh", help="Refresh Colab CU balance & remote metrics")
+    sub.add_parser("cloud-refresh", help="Refresh Colab CU balance & Google Drive live cloud metrics")
+    sub.add_parser("drive-auth", help="One-time OAuth link for Google Drive (rclone `gdrive` remote)")
+    sub.add_parser("drive-push", help="Zero-CU upload of local latest.pt/best.pt/metrics to Google Drive")
+    sub.add_parser("drive-push-data", help="Zero-CU upload of checkpoints + 55 GB coding corpus to Google Drive")
+    p_dp = sub.add_parser("drive-pull", help="Zero-CU download of checkpoints from Google Drive")
+    p_dp.add_argument("--start-local", action="store_true", help="Resume local 5090 immediately after pulling")
+    sub.add_parser("open-colab", help="Open C4 565M Colab H100 notebook in default browser")
 
     p_prep = sub.add_parser("prepare-data", help="Prepare local coding + FIM pretrain & SFT shards in background")
     p_prep.add_argument("--train-mb", type=int, default=56000)
@@ -137,6 +146,35 @@ def main() -> None:
     elif args.cmd == "cloud-refresh":
         st = refresh_cloud_status()
         print(st.get("last_error") or st.get("last_message"))
+    elif args.cmd == "drive-auth":
+        import shutil, subprocess
+        rc = shutil.which("rclone")
+        if not rc:
+            print("rclone not installed — run `mise use -g rclone@latest`")
+            sys.exit(1)
+        print("Launching one-time Google Drive OAuth via rclone (`gdrive` remote)...")
+        sys.exit(subprocess.call([rc, "config", "create", "gdrive", "drive", "scope=drive"]))
+    elif args.cmd == "drive-push":
+        ok, msg = spawn_handoff_worker("drive-push")
+        print(msg)
+        if not ok:
+            sys.exit(1)
+    elif args.cmd == "drive-push-data":
+        ok, msg = spawn_handoff_worker("drive-push-data")
+        print(msg)
+        if not ok:
+            sys.exit(1)
+    elif args.cmd == "drive-pull":
+        action = "switch-to-local" if args.start_local else "cloud-stop"
+        ok, msg = spawn_handoff_worker(action)
+        print(msg)
+        if not ok:
+            sys.exit(1)
+    elif args.cmd == "open-colab":
+        st = load_state()
+        url = st.get("colab_notebook_url") or "https://colab.research.google.com"
+        _open_url_browser(url)
+        print(f"Opened {url}")
     elif args.cmd == "prepare-data":
         ok, msg = start_prepare_local_data(train_mb=args.train_mb, sft_convs=args.sft_convs)
         print(msg)
@@ -149,6 +187,10 @@ def main() -> None:
             run_worker_pull_cloud(start_local_after=True)
         elif args.action == "cloud-stop":
             run_worker_pull_cloud(start_local_after=False)
+        elif args.action == "drive-push":
+            run_worker_drive_push(include_data=False)
+        elif args.action == "drive-push-data":
+            run_worker_drive_push(include_data=True)
         elif args.action == "cloud-refresh":
             refresh_cloud_status()
 

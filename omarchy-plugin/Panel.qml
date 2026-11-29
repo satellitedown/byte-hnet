@@ -88,7 +88,8 @@ Panel {
     var bal = st.cloud_cu_balance !== undefined && st.cloud_cu_balance !== null
       ? Number(st.cloud_cu_balance).toFixed(0) + " CUs"
       : "tap Refresh"
-    return "Colab (" + String(st.colab_session || "c4-h100") + ") · " + (cloudActive ? "ACTIVE" : "stopped") + " · " + bal
+    var drv = st.drive_ready === true ? "Drive OK (0-CU sync)" : "Drive: hnet-ctl drive-auth"
+    return "Colab: " + (cloudActive ? "ACTIVE" : "stopped") + " · " + bal + " · " + drv
   }
 
   function refresh() {
@@ -457,7 +458,7 @@ Panel {
 
           Button {
             Layout.fillWidth: true
-            text: "→ Cloud H100"
+            text: "→ Drive / Cloud"
             iconText: "\udb80\udd63"
             bordered: true
             selected: root.cloudActive
@@ -468,7 +469,7 @@ Panel {
 
           Button {
             Layout.fillWidth: true
-            text: "← Pull & Stop"
+            text: "← Pull Drive"
             iconText: "\udb80\udd62"
             bordered: true
             foreground: root.foreground
