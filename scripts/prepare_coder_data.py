@@ -186,19 +186,35 @@ def _stream_github_code(
     tok = ByteTokenizer()
     rng = random.Random(seed)
     t0 = time.time()
+    target_bytes = val_target_bytes if val_out is not None else target_mb * 1024 * 1024
+    shard_bytes = shard_mb * 1024 * 1024
+
+    # Resume cleanly from any existing train_code_*.bin shards already on disk
+    written = 0
+    shard_idx = 0
+    if val_out is None:
+        existing = sorted(out_dir.glob("train_code_*.bin"))
+        written = sum(p.stat().st_size for p in existing)
+        shard_idx = len(existing)
+        if written >= int(target_bytes * 0.98):
+            print(f"[code] already complete ({written/1e9:.2f}/{target_bytes/1e9:.2f} GB, {shard_idx} shards), skipping.", flush=True)
+            return {"tag": "code", "repo": "codeparrot/github-code-clean", "bytes": written, "docs": 0, "shards": shard_idx, "fim_rate": fim_rate, "resumed": True, "elapsed_sec": 0.0}
+        if shard_idx > 0:
+            # Skip ahead in file list proportional to shards already written
+            skip = min(len(files) - 1, shard_idx * 10)
+            files = files[skip:] + files[:skip]
+            print(f"[code] resuming from {written/1e9:.2f}/{target_bytes/1e9:.2f} GB (shard {shard_idx:03d})...", flush=True)
+
     urls = [f"https://huggingface.co/datasets/codeparrot/github-code-clean/resolve/main/{f}" for f in files]
     ds = load_dataset("parquet", data_files=urls, split="train", streaming=True)
 
-    target_bytes = val_target_bytes if val_out is not None else target_mb * 1024 * 1024
-    shard_bytes = shard_mb * 1024 * 1024
-    written = 0
     # Cap verbose/header-heavy languages so Web (HTML/CSS/JS/TS) + Python dominate the code mix
+    rem_bytes = max(1, target_bytes - written)
     lang_caps = {
-        "C": int(target_bytes * 0.12),
-        "C++": int(target_bytes * 0.12),
-        "Markdown": int(target_bytes * 0.06),
+        "C": int(rem_bytes * 0.12),
+        "C++": int(rem_bytes * 0.12),
+        "Markdown": int(rem_bytes * 0.06),
     }
-    shard_idx = 0
     docs = 0
     lang_bytes: dict[str, int] = {}
     buf = bytearray()
@@ -260,6 +276,26 @@ def _stream_github_code(
     }
 
 
+def _iter_jsonl_urls(urls: list[str]):
+    """Schema-agnostic streaming JSONL reader (immune to mixed-column PyArrow CastErrors)."""
+    import urllib.request
+
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "byte-hnet/1.0"})
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                for raw_line in resp:
+                    if not raw_line.strip():
+                        continue
+                    try:
+                        yield json.loads(raw_line)
+                    except Exception:
+                        continue
+        except Exception as e:
+            print(f"[jsonl] skipping {url.rsplit('/', 1)[-1]}: {type(e).__name__}", flush=True)
+            continue
+
+
 def _stream_text_source(
     tag: str,
     repo: str,
@@ -274,13 +310,25 @@ def _stream_text_source(
 ) -> dict:
     tok = ByteTokenizer()
     t0 = time.time()
-    urls = [f"https://huggingface.co/datasets/{repo}/resolve/main/{f}" for f in files]
-    ds = load_dataset(fmt, data_files=urls, split="train", streaming=True)
-
     target_bytes = val_target_bytes if val_out is not None else target_mb * 1024 * 1024
     shard_bytes = shard_mb * 1024 * 1024
     written = 0
     shard_idx = 0
+
+    if val_out is None:
+        existing = sorted(out_dir.glob(f"train_{tag}_*.bin"))
+        written = sum(p.stat().st_size for p in existing)
+        shard_idx = len(existing)
+        if written >= int(target_bytes * 0.98):
+            print(f"[{tag}] already complete ({written/1e9:.2f}/{target_bytes/1e9:.2f} GB, {shard_idx} shards), skipping.", flush=True)
+            return {"tag": tag, "repo": repo, "bytes": written, "docs": 0, "shards": shard_idx, "resumed": True, "elapsed_sec": 0.0}
+        if shard_idx > 0:
+            skip = min(len(files) - 1, shard_idx * 2)
+            files = files[skip:] + files[:skip]
+            print(f"[{tag}] resuming from {written/1e9:.2f}/{target_bytes/1e9:.2f} GB (shard {shard_idx:03d})...", flush=True)
+
+    urls = [f"https://huggingface.co/datasets/{repo}/resolve/main/{f}" for f in files]
+    ds = _iter_jsonl_urls(urls) if fmt == "json" else load_dataset(fmt, data_files=urls, split="train", streaming=True)
     docs = 0
     buf = bytearray()
     bos = bytes([tok.bos_idx])
@@ -393,15 +441,19 @@ def prepare_coder_pretrain(
     rng.shuffle(opc_web_train)
 
     val_path = out_dir / "val_000.bin"
-    if val_path.exists():
-        val_path.unlink()
     val_total = val_mb * 1024 * 1024
-    print(f"[coder-pretrain] Building strictly disjoint held-out val ({val_mb} MB: 55% code+FIM, 30% web-code, 15% math)...", flush=True)
-    val_stats = [
-        _stream_github_code(gh_val, out_dir, 0, fim_rate=fim_rate, seed=seed + 999, val_out=val_path, val_target_bytes=int(val_total * 0.55)),
-        _stream_text_source("webcode", "OpenCoder-LLM/opc-fineweb-code-corpus", opc_web_val, out_dir, 0, val_out=val_path, val_target_bytes=int(val_total * 0.30)),
-        _stream_text_source("math", "HuggingFaceTB/finemath", math_val, out_dir, 0, val_out=val_path, val_target_bytes=int(val_total * 0.15)),
-    ]
+    if not force and val_path.exists() and val_path.stat().st_size >= int(val_total * 0.9):
+        print(f"[coder-pretrain] Keeping existing disjoint held-out val ({val_path.stat().st_size/1e6:.1f} MB).", flush=True)
+        val_stats = [{"tag": "val_resumed", "bytes": val_path.stat().st_size}]
+    else:
+        if val_path.exists():
+            val_path.unlink()
+        print(f"[coder-pretrain] Building strictly disjoint held-out val ({val_mb} MB: 55% code+FIM, 30% web-code, 15% math)...", flush=True)
+        val_stats = [
+            _stream_github_code(gh_val, out_dir, 0, fim_rate=fim_rate, seed=seed + 999, val_out=val_path, val_target_bytes=int(val_total * 0.55)),
+            _stream_text_source("webcode", "OpenCoder-LLM/opc-fineweb-code-corpus", opc_web_val, out_dir, 0, val_out=val_path, val_target_bytes=int(val_total * 0.30)),
+            _stream_text_source("math", "HuggingFaceTB/finemath", math_val, out_dir, 0, val_out=val_path, val_target_bytes=int(val_total * 0.15)),
+        ]
 
     # Target MB per source (45% code, 25% web-code, 15% synthetic/algo, 10% math, 5% textbooks)
     mb_code = max(1, int(round(train_mb * 0.45)))
