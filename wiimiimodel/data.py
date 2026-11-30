@@ -158,6 +158,8 @@ class AsyncBatchPrefetcher:
     def _worker(self) -> None:
         import queue
 
+        if self.device.type == "cuda" and self.device.index is not None:
+            torch.cuda.set_device(self.device)
         while not self._stop.is_set():
             x_cpu, y_cpu, cu_cpu = self.dataset.sample_batch(self.batch_size, device="cpu")
             if self._copy_stream is not None:
