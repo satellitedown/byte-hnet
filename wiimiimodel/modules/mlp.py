@@ -7,6 +7,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from wiimiimodel.kernels.mxfp8_linear import MXFP8Linear, _HAS_MXFP8, mxfp8_swiglu
+from wiimiimodel.kernels.nvfp4_linear import NVFP4Linear, _HAS_NVFP4, nvfp4_swiglu
 
 
 class SwiGLU(nn.Module):
@@ -30,6 +31,14 @@ class SwiGLU(nn.Module):
         self.use_relu2 = act == "relu2glu"
         self.fc1 = linear_cls(d_model, 2 * d_intermediate, bias=bias, **factory_kwargs)
         self.fc2 = linear_cls(d_intermediate, d_model, bias=bias, **factory_kwargs)
+        self._use_fused_nvfp4 = bool(
+            _HAS_NVFP4
+            and issubclass(linear_cls, NVFP4Linear)
+            and not bias
+            and d_model % 128 == 0
+            and d_intermediate % 128 == 0
+            and (d_model * d_intermediate) >= (640 * 1408)
+        )
         self._use_fused_mxfp8 = bool(
             _HAS_MXFP8
             and issubclass(linear_cls, MXFP8Linear)
@@ -40,6 +49,16 @@ class SwiGLU(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if (
+            self._use_fused_nvfp4
+            and self.training
+            and x.is_cuda
+            and x.dtype == torch.bfloat16
+            and self.fc1.weight.dtype == torch.bfloat16
+            and self.fc2.weight.dtype == torch.bfloat16
+            and (x.numel() // x.shape[-1]) >= 256
+        ):
+            return nvfp4_swiglu(x, self.fc1.weight, self.fc2.weight, use_relu2=self.use_relu2)
         if (
             self._use_fused_mxfp8
             and self.training

@@ -94,6 +94,9 @@ def main() -> None:
     parser.add_argument("--mxfp8-main", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--mxfp8-all", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--mxfp8-bf16-cooldown", action=argparse.BooleanOptionalAction, default=False, help="Switch MXFP8 layers to exact BF16 during cooldown (NVIDIA MXFP8 recipe)")
+    parser.add_argument("--nvfp4-main", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--nvfp4-all", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--nvfp4-bf16-cooldown", action=argparse.BooleanOptionalAction, default=False, help="Switch NVFP4 layers to exact BF16 during cooldown (NVIDIA arXiv:2509.25149)")
     parser.add_argument("--segment-parallel", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--fused-clip", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--async-data", action=argparse.BooleanOptionalAction, default=False)
@@ -175,6 +178,10 @@ def main() -> None:
         cfg.mxfp8_main = args.mxfp8_main
     if args.mxfp8_all is not None and hasattr(cfg, "mxfp8_all"):
         cfg.mxfp8_all = args.mxfp8_all
+    if args.nvfp4_main is not None and hasattr(cfg, "nvfp4_main"):
+        cfg.nvfp4_main = args.nvfp4_main
+    if args.nvfp4_all is not None and hasattr(cfg, "nvfp4_all"):
+        cfg.nvfp4_all = args.nvfp4_all
     if args.gated_attn is not None and hasattr(cfg.attn_cfg, "gated_attn"):
         cfg.attn_cfg.gated_attn = args.gated_attn
     if args.attn_res_block_size is not None and hasattr(cfg, "attn_res_block_size"):
@@ -313,6 +320,7 @@ def main() -> None:
     step = 0
     total_bytes = 0
     mxfp8_switched_bf16 = False
+    nvfp4_switched_bf16 = False
     swa_accum: list[torch.Tensor] | None = None
     swa_count = 0
     params_list = list(model.parameters())
@@ -345,7 +353,7 @@ def main() -> None:
         wd_f = lr_f if (args.wd_decay and frac >= stable_end) else None
         set_optimizer_lr_scale(optimizer, args.muon_lr, args.adam_lr, lr_f, wd_factor=wd_f)
 
-        # Optional NVIDIA MXFP8 recipe: switch MXFP8 layers -> exact BF16 at cooldown start!
+        # Optional NVIDIA MXFP8 / NVFP4 recipe: switch quantized layers -> exact BF16 at cooldown start!
         if args.mxfp8_bf16_cooldown and not mxfp8_switched_bf16 and frac >= stable_end:
             mxfp8_switched_bf16 = True
             for mod in model.modules():
@@ -353,6 +361,13 @@ def main() -> None:
                     mod._mxfp8_eligible = False
                 if hasattr(mod, "_use_fused_mxfp8"):
                     mod._use_fused_mxfp8 = False
+        if args.nvfp4_bf16_cooldown and not nvfp4_switched_bf16 and frac >= stable_end:
+            nvfp4_switched_bf16 = True
+            for mod in model.modules():
+                if hasattr(mod, "_nvfp4_eligible"):
+                    mod._nvfp4_eligible = False
+                if hasattr(mod, "_use_fused_nvfp4"):
+                    mod._use_fused_nvfp4 = False
 
         # Optional Muon momentum warmup (0.85 -> 0.95)
         if args.momentum_warmup_steps > 0:

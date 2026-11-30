@@ -726,3 +726,75 @@ def test_c4_565m_coder_config_valid():
     assert 550_000_000 < counts["total"] < 580_000_000, f"Unexpected 565M param count: {counts}"
     assert cfg.d_model == [384, 768, 1280]
     assert cfg.target_ratios == [4.0, 2.0]
+
+
+def test_blackwell_nvfp4_linear_swiglu_rht_sr_and_compile():
+    """Verify Blackwell NVFP4Linear & fused NVFP4SwiGLU (2D-W + RHT + SR + 0xFF VRAM + fullgraph compile)."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    from wiimiimodel.kernels.nvfp4_linear import NVFP4Linear, _HAS_NVFP4, nvfp4_swiglu
+
+    if not _HAS_NVFP4:
+        pytest.skip("Blackwell NVFP4 (sm_100+, float4_e2m1fn_x2, BlockWise1x16) unavailable")
+
+    # Poison CUDA allocator with 0xFF (float8_e4m3fn NaN!) to ensure zero uninitialized scale tail reads
+    junk = torch.full((24_000_000,), 255, device="cuda", dtype=torch.uint8)
+    del junk
+
+    torch.manual_seed(88)
+    for M in (512, 576, 613):  # includes odd-multiple-of-64 & non-128-aligned M!
+        x = (torch.randn(M, 1280, device="cuda", dtype=torch.bfloat16) * 0.5).requires_grad_(True)
+        lin = NVFP4Linear(1280, 1280, bias=False, device="cuda", dtype=torch.bfloat16)
+        y = lin(x)
+        y.sum().backward()
+        assert torch.isfinite(y).all() and torch.isfinite(x.grad).all() and torch.isfinite(lin.weight.grad).all()
+
+        x2 = (torch.randn(M, 640, device="cuda", dtype=torch.bfloat16) * 0.5).requires_grad_(True)
+        w1 = (torch.randn(2 * 1408, 640, device="cuda", dtype=torch.bfloat16) * 0.05).requires_grad_(True)
+        w2 = (torch.randn(640, 1408, device="cuda", dtype=torch.bfloat16) * 0.05).requires_grad_(True)
+        for use_r2 in (False, True):
+            y2 = nvfp4_swiglu(x2, w1, w2, use_relu2=use_r2)
+            y2.sum().backward()
+            assert torch.isfinite(y2).all() and torch.isfinite(x2.grad).all()
+            assert torch.isfinite(w1.grad).all() and torch.isfinite(w2.grad).all()
+            x2.grad = w1.grad = w2.grad = None
+
+    # Verify unbiased SR reduces expected gradient error across trials & tiny 1e-3 gradients don't underflow
+    x = torch.randn(507, 1280, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+    w = torch.randn(1280, 1280, device="cuda", dtype=torch.bfloat16, requires_grad=True) * 0.02
+    go = torch.randn(507, 1280, device="cuda", dtype=torch.bfloat16) * 1e-3
+    dx_ref, dw_ref = torch.autograd.grad(F.linear(x, w), (x, w), go)
+    lin = NVFP4Linear(1280, 1280, bias=False, device="cuda", dtype=torch.bfloat16)
+    lin.weight.data.copy_(w.data)
+    dw_acc = torch.zeros_like(dw_ref, dtype=torch.float32)
+    err1 = 0.0
+    for t in range(16):
+        xt = x.detach().requires_grad_(True)
+        dx_t, dw_t = torch.autograd.grad(lin(xt), (xt, lin.weight), go)
+        if t == 0:
+            err1 = ((dw_t - dw_ref).float().norm() / dw_ref.float().norm()).item()
+        dw_acc += dw_t.float()
+    err16 = ((dw_acc / 16 - dw_ref.float()).norm() / dw_ref.float().norm()).item()
+    assert err16 < err1, f"Expected SR average error ({err16:.4f}) < single-trial error ({err1:.4f})"
+
+    # Verify zero graph breaks under torch.compile(fullgraph=True, dynamic=True)
+    compiled_lin = torch.compile(lin, dynamic=True, fullgraph=True)
+    xc = torch.randn(384, 1280, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+    yc = compiled_lin(xc)
+    yc.sum().backward()
+    assert torch.isfinite(yc).all() and torch.isfinite(xc.grad).all()
+
+    # Verify 100% state_dict parity between BF16 and nvfp4_main=True configs
+    cfg_bf16 = HNetConfig(
+        arch_layout=["m1", ["m1", ["T1"], "m1"], "m1"],
+        d_model=[128, 256, 640],
+        d_intermediate=[0, 512, 1408],
+        ssm_cfg=SSMConfig(d_conv=4, expand=2, d_state=16, headdim=32, chunk_size=32),
+        attn_cfg=AttnConfig(num_heads=[2, 4, 10], rotary_emb_dim=[32, 32, 32], window_size=[-1, -1, -1]),
+        nvfp4_main=False,
+    )
+    cfg_fp4 = HNetConfig.from_dict({**cfg_bf16.to_dict(), "nvfp4_main": True})
+    m_bf16 = HNetForCausalLM(cfg_bf16, device="cuda", dtype=torch.bfloat16)
+    m_fp4 = HNetForCausalLM(cfg_fp4, device="cuda", dtype=torch.bfloat16)
+    m_fp4.load_state_dict(m_bf16.state_dict(), strict=True)
+    assert any(getattr(mod, "_nvfp4_eligible", False) for mod in m_fp4.modules())

@@ -38,6 +38,7 @@ DEFAULT_STATE: dict[str, Any] = {
     "seq_len": 4096,
     "local_batch_size": 8,
     "local_grad_accum": 8,       # 8 * 4096 * 8 = 262,144 B/step (~26-28 GB VRAM on RTX 5090)
+    "local_precision": "nvfp4",  # "nvfp4" (Blackwell FP4 + BF16 cooldown) | "mxfp8" | "bf16"
     "cloud_batch_size": 16,
     "cloud_grad_accum": 4,       # 16 * 4096 * 4 = 262,144 B/step (exact batch parity!)
     "muon_lr": 0.0055,
@@ -366,6 +367,7 @@ def get_status() -> dict[str, Any]:
         "local_pid": st.get("local_pid"),
         "local_batch_size": int(st.get("local_batch_size", 8)),
         "local_grad_accum": int(st.get("local_grad_accum", 8)),
+        "local_precision": str(st.get("local_precision", "bf16")),
         "seq_len": int(st.get("seq_len", 4096)),
         "local_idle_triggered": bool(st.get("local_idle_triggered")),
         "idle_auto_enabled": bool(st.get("idle_auto_enabled")),
@@ -450,6 +452,13 @@ def start_local(idle_triggered: bool = False, session_minutes: float = 0.0) -> t
         "--ckpt-interval-sec", "1800",
         "--probe-mode", "code",
     ]
+    prec = str(st.get("local_precision", "bf16")).lower()
+    if prec == "nvfp4":
+        cmd.extend(["--nvfp4-main", "--nvfp4-bf16-cooldown", "--no-mxfp8-main", "--no-mxfp8-all"])
+    elif prec == "mxfp8":
+        cmd.extend(["--mxfp8-main", "--mxfp8-bf16-cooldown", "--no-nvfp4-main", "--no-nvfp4-all"])
+    else:
+        cmd.extend(["--no-nvfp4-main", "--no-nvfp4-all", "--no-mxfp8-main", "--no-mxfp8-all"])
     if session_minutes > 0:
         cmd.extend(["--session-minutes", str(session_minutes)])
     if latest.exists():
@@ -537,6 +546,14 @@ def handle_idle_wake() -> tuple[bool, str]:
         update_state(local_pid=None, local_idle_triggered=False)
         return False, "Idle-triggered process already finished"
     return stop_local(wait_sec=25.0, reason="PC active")
+
+
+def set_local_precision(precision: str) -> dict[str, Any]:
+    prec = precision.strip().lower()
+    if prec not in ("nvfp4", "mxfp8", "bf16"):
+        raise ValueError(f"Unsupported precision '{precision}'; choose nvfp4, mxfp8, or bf16")
+    msg = f"Local precision set to {prec.upper()}"
+    return update_state(local_precision=prec, last_message=msg, last_error="")
 
 
 def set_idle_auto(enabled: bool | None = None, minutes: int | None = None, toggle: bool = False) -> dict[str, Any]:

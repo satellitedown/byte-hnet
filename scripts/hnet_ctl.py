@@ -27,6 +27,7 @@ from hnet_controller import (  # noqa: E402
     run_worker_pull_cloud,
     run_worker_switch_to_cloud,
     set_idle_auto,
+    set_local_precision,
     spawn_handoff_worker,
     start_local,
     start_prepare_local_data,
@@ -47,6 +48,8 @@ def main() -> None:
 
     sub.add_parser("local-stop", help="Gracefully save latest.pt and stop local training")
     sub.add_parser("local-toggle", help="Toggle local RTX 5090 training")
+    p_pr = sub.add_parser("precision", help="Set local precision (nvfp4 | mxfp8 | bf16)")
+    p_pr.add_argument("mode", choices=["nvfp4", "mxfp8", "bf16"])
 
     sub.add_parser("idle-on", help="Enable auto-idle local training")
     sub.add_parser("idle-off", help="Disable auto-idle local training")
@@ -108,6 +111,9 @@ def main() -> None:
         else:
             _, msg = start_local(idle_triggered=False)
         print(msg)
+    elif args.cmd == "precision":
+        st = set_local_precision(args.mode)
+        print(st["last_message"])
     elif args.cmd == "idle-on":
         st = set_idle_auto(enabled=True)
         print(st["last_message"])

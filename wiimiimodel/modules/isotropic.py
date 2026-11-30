@@ -23,6 +23,7 @@ from wiimiimodel.config import HNetConfig, get_stage_cfg
 from wiimiimodel.kernels.fp8_linear import FP8Linear
 from wiimiimodel.kernels.mamba2_ssd import build_ssd_chunk_meta
 from wiimiimodel.kernels.mxfp8_linear import MXFP8Linear
+from wiimiimodel.kernels.nvfp4_linear import NVFP4Linear
 
 from .attention import build_packed_attn_meta
 from .block import create_block
@@ -112,7 +113,9 @@ class Isotropic(nn.Module):
         layout_str = arch_layout[pos_idx]
         layout_parse = re.findall(r"([mMtT])(\d+)", layout_str)
 
-        if getattr(config, "mxfp8_all", False) or (getattr(config, "mxfp8_main", False) and self.is_main_stage):
+        if getattr(config, "nvfp4_all", False) or (getattr(config, "nvfp4_main", False) and self.is_main_stage):
+            linear_cls = NVFP4Linear
+        elif getattr(config, "mxfp8_all", False) or (getattr(config, "mxfp8_main", False) and self.is_main_stage):
             linear_cls = MXFP8Linear
         elif config.fp8_main and self.is_main_stage:
             linear_cls = FP8Linear

@@ -202,7 +202,8 @@ def _run_tui(stdscr: curses.window) -> None:
         dinfo = st.get("data") or {}
         d_txt = f"{dinfo.get('gb', 0):.2f} GB ({dinfo.get('shards', 0)} shards)" if dinfo.get("ready") else "NOT PREPARED (press [p])"
         _safe_add(stdscr, 13, 3, f"Data: {d_txt}", c_green if dinfo.get("ready") else c_yellow)
-        _safe_add(stdscr, 14, 3, f"Batch: {st.get('local_batch_size', 8)}x{st.get('seq_len', 4096)}x{st.get('local_grad_accum', 8)} = 262 KB/step | PID: {st['local_pid'] or '—'}", c_dim)
+        prec_lbl = str(st.get("local_precision", "bf16")).upper()
+        _safe_add(stdscr, 14, 3, f"Batch: {st.get('local_batch_size', 8)}x{st.get('seq_len', 4096)}x{st.get('local_grad_accum', 8)} ({prec_lbl}) | PID: {st['local_pid'] or '—'}", c_dim)
 
         _draw_box(stdscr, 9, mid_x, 7, right_w, f"Colab Cloud & Drive Sync (0-CU Transfer)", c_dim, c_cyan if st["cloud_active"] else c_bold)
         c_src = f" ({st['cloud_source']})" if st.get("cloud_source") else ""

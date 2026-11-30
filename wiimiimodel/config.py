@@ -45,6 +45,8 @@ class HNetConfig:
     fp8_main: bool = False             # Legacy dynamic FP8 Linear layers in Main Stage
     mxfp8_main: bool = False           # Blackwell native single-pass dual-quant MXFP8 Linear in Main Stage
     mxfp8_all: bool = False            # Blackwell native MXFP8 Linear across all eligible stages (Stage 1 + Main)
+    nvfp4_main: bool = False           # Blackwell native pretraining-grade NVFP4 (2D-W + RHT + SR) in Main Stage
+    nvfp4_all: bool = False            # Blackwell native NVFP4 across all eligible stages (Stage 1 + Main)
     attn_res_block_size: int = 0       # 0=off, >0=Block AttnRes (S layers/block), -1=Full AttnRes (arXiv:2603.15031)
     value_residual: bool = False       # ResFormer value residual from layer 0 in Main Stage
     mlp_type: str = "swiglu"           # "swiglu" | "relu2" | "relu2glu"

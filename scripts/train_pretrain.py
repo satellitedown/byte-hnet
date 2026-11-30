@@ -131,6 +131,9 @@ def main() -> None:
     parser.add_argument("--mxfp8-main", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--mxfp8-all", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--mxfp8-bf16-cooldown", action=argparse.BooleanOptionalAction, default=True, help="Switch MXFP8 layers to exact BF16 during cooldown")
+    parser.add_argument("--nvfp4-main", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--nvfp4-all", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--nvfp4-bf16-cooldown", action=argparse.BooleanOptionalAction, default=True, help="Switch NVFP4 layers to exact BF16 during cooldown (NVIDIA arXiv:2509.25149)")
     parser.add_argument("--segment-parallel", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--fused-clip", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--async-data", action=argparse.BooleanOptionalAction, default=True)
@@ -175,6 +178,10 @@ def main() -> None:
         cfg.mxfp8_main = args.mxfp8_main
     if args.mxfp8_all is not None:
         cfg.mxfp8_all = args.mxfp8_all
+    if args.nvfp4_main is not None:
+        cfg.nvfp4_main = args.nvfp4_main
+    if args.nvfp4_all is not None:
+        cfg.nvfp4_all = args.nvfp4_all
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     cfg.save_json(args.out_dir / "config.json")
@@ -187,9 +194,15 @@ def main() -> None:
 
     counts = model.count_parameters()
     print(f"[pretrain] Model params: {counts['total']/1e6:.2f}M | by stage: { {k: f'{v/1e6:.2f}M' for k, v in counts.items() if k != 'total'} }")
+    n_nvfp4 = sum(1 for m in model.modules() if getattr(m, "_nvfp4_eligible", False))
+    n_mxfp8 = sum(1 for m in model.modules() if getattr(m, "_mxfp8_eligible", False))
+    prec_tag = (
+        f"NVFP4({n_nvfp4}L, bf16_cd={args.nvfp4_bf16_cooldown})" if n_nvfp4 > 0
+        else (f"MXFP8({n_mxfp8}L, bf16_cd={args.mxfp8_bf16_cooldown})" if n_mxfp8 > 0 else "BF16")
+    )
     print(
         f"[pretrain] Arch: {cfg.arch_layout} | d_model={cfg.d_model} | window={cfg.attn_cfg.window_size} | "
-        f"target_ratios={cfg.target_ratios} | fp32_master={args.fp32_master} | ns_steps={args.ns_steps}"
+        f"target_ratios={cfg.target_ratios} | precision={prec_tag} | fp32_master={args.fp32_master} | ns_steps={args.ns_steps}"
     )
 
     if args.compile_blocks:
@@ -299,6 +312,7 @@ def main() -> None:
     last_log_t = t_start
     last_log_bytes = total_bytes
     mxfp8_switched_bf16 = False
+    nvfp4_switched_bf16 = False
     session_sec = args.session_minutes * 60.0 if args.session_minutes > 0 else 0.0
     stop_reason: str | None = None
 
@@ -360,6 +374,17 @@ def main() -> None:
                         mod._mxfp8_eligible = False
                     if hasattr(mod, "_use_fused_mxfp8"):
                         mod._use_fused_mxfp8 = False
+            if args.nvfp4_bf16_cooldown and not nvfp4_switched_bf16 and frac >= stable_end:
+                nvfp4_switched_bf16 = True
+                switched = 0
+                for mod in model.modules():
+                    if getattr(mod, "_nvfp4_eligible", False):
+                        mod._nvfp4_eligible = False
+                        switched += 1
+                    if getattr(mod, "_use_fused_nvfp4", False):
+                        mod._use_fused_nvfp4 = False
+                if switched > 0:
+                    print(f"[pretrain] Cooldown started (frac={frac:.3f}): switched {switched} NVFP4 layers -> exact BF16!", flush=True)
 
             cur_ga = 1 if (args.progressive_ga_frac > 0.0 and frac < args.progressive_ga_frac) else args.grad_accum
             will_log = (step == 0) or ((step + 1) % args.log_interval == 0)
