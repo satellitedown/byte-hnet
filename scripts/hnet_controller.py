@@ -36,8 +36,8 @@ DEFAULT_STATE: dict[str, Any] = {
     "max_steps": 210000,         # 210,000 * 262,144 B = ~55.05 GB (1.15x Chinchilla for 565M)
     "target_gb": 55.05,
     "seq_len": 4096,
-    "local_batch_size": 4,
-    "local_grad_accum": 16,      # 4 * 4096 * 16 = 262,144 B/step
+    "local_batch_size": 8,
+    "local_grad_accum": 8,       # 8 * 4096 * 8 = 262,144 B/step (~26-28 GB VRAM on RTX 5090)
     "cloud_batch_size": 16,
     "cloud_grad_accum": 4,       # 16 * 4096 * 4 = 262,144 B/step (exact batch parity!)
     "muon_lr": 0.0055,
@@ -364,6 +364,9 @@ def get_status() -> dict[str, Any]:
         "has_checkpoint": local_m.get("has_checkpoint", False),
         "local_running": local_running,
         "local_pid": st.get("local_pid"),
+        "local_batch_size": int(st.get("local_batch_size", 8)),
+        "local_grad_accum": int(st.get("local_grad_accum", 8)),
+        "seq_len": int(st.get("seq_len", 4096)),
         "local_idle_triggered": bool(st.get("local_idle_triggered")),
         "idle_auto_enabled": bool(st.get("idle_auto_enabled")),
         "idle_timeout_min": int(st.get("idle_timeout_min", 10)),
@@ -443,8 +446,8 @@ def start_local(idle_triggered: bool = False, session_minutes: float = 0.0) -> t
         "--warmup-frac", "0.03",
         "--cooldown-frac", "0.25",
         "--min-lr-frac", "0.0",
-        "--eval-interval-sec", "300",
-        "--ckpt-interval-sec", "900",
+        "--eval-interval-sec", "600",
+        "--ckpt-interval-sec", "1800",
         "--probe-mode", "code",
     ]
     if session_minutes > 0:
